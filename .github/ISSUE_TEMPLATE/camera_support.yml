@@ -1,0 +1,30 @@
+name: Camera support
+description: Report a camera model that works, or ask for one that doesn't
+labels: [camera-support]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Camera model ID
+      description: e.g. `isa.camera.hlc7`
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: Status
+      options:
+        - Works (video, audio and talkback)
+        - Partly works
+        - Does not work
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: |
+        Output of `npm run probe -- --did <DID> --seconds 10` if you can run it
+        (protocol, codecs, resolution, fps), or the plugin log with debug enabled.
+        Remove tokens first.
+      render: text

@@ -1,0 +1,56 @@
+{
+  "name": "homebridge-xiaomi-camera",
+  "displayName": "Xiaomi Camera",
+  "version": "0.1.0",
+  "description": "Homebridge plugin for Xiaomi Mi Home cameras with native local streaming (no go2rtc needed)",
+  "type": "module",
+  "main": "lib/index.js",
+  "scripts": {
+    "build": "rm -rf lib && tsc && rm -rf lib/test && cp -r homebridge-ui/public lib/homebridge-ui/public",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "bash ./dev-homebridge.sh"
+  },
+  "dependencies": {
+    "@homebridge/camera-utils": "^3.0.0",
+    "@homebridge/plugin-ui-utils": "^2.3.0",
+    "werift": "^0.26.0",
+    "xiaomi-client-api": "0.1.0"
+  },
+  "devDependencies": {
+    "homebridge": "^2.4.0"
+  },
+  "engines": {
+    "node": "^22.19.0 || ^24 || ^26",
+    "homebridge": ">=1.8.0 || ^2.0.0-beta.0"
+  },
+  "keywords": [
+    "homebridge-plugin",
+    "homebridge",
+    "homekit",
+    "xiaomi",
+    "mijia",
+    "mi-home",
+    "camera",
+    "go2rtc",
+    "category-video"
+  ],
+  "files": [
+    "lib",
+    "media",
+    "config.schema.json",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mirkokg/homebridge-xiaomi-camera.git",
+    "directory": "packages/homebridge-xiaomi"
+  },
+  "bugs": {
+    "url": "https://github.com/mirkokg/homebridge-xiaomi-camera/issues"
+  },
+  "homepage": "https://github.com/mirkokg/homebridge-xiaomi-camera/tree/main/packages/homebridge-xiaomi#readme"
+}

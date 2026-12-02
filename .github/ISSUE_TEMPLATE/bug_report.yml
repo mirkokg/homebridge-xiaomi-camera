@@ -1,0 +1,39 @@
+name: Bug report
+description: Something does not work with a camera
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Before you paste logs:** remove your `passToken`, and any IP addresses or
+        device IDs you don't want to share. The plugin never logs your password.
+  - type: input
+    id: model
+    attributes:
+      label: Camera model
+      description: The model ID, e.g. `chuangmi.camera.ipc019`. The plugin settings page lists it.
+    validations:
+      required: true
+  - type: input
+    id: protocol
+    attributes:
+      label: Protocol
+      description: The plugin logs it when a stream starts (cs2+udp, cs2+tcp, tutk+udp or legacy).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log with "debug" enabled in the plugin settings
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Plugin, Homebridge and Node.js versions
+      placeholder: 0.1.0 / 2.5.0 / 24.x
+    validations:
+      required: true

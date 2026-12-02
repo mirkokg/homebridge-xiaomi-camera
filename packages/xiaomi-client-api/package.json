@@ -1,0 +1,55 @@
+{
+  "name": "xiaomi-client-api",
+  "version": "0.1.0",
+  "description": "Native TypeScript client for Xiaomi Mi Home cameras (cloud login, miss/CS2, TUTK and legacy protocols). Ported from go2rtc.",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": "./lib/index.js",
+    "./*": "./lib/*.js"
+  },
+  "bin": {
+    "xiaomi-auth": "lib/cli/auth-cli.js"
+  },
+  "scripts": {
+    "build": "rm -rf lib && tsc && rm -rf lib/test",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "auth": "node cli/auth-cli.ts",
+    "devices": "node cli/devices-cli.ts",
+    "probe": "node cli/probe-cli.ts"
+  },
+  "dependencies": {
+    "tweetnacl": "^1.0.3"
+  },
+  "engines": {
+    "node": "^22.19.0 || ^24 || ^26"
+  },
+  "license": "MIT",
+  "files": [
+    "lib",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "keywords": [
+    "xiaomi",
+    "mijia",
+    "mi-home",
+    "camera",
+    "tutk",
+    "cs2",
+    "miss",
+    "go2rtc"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mirkokg/homebridge-xiaomi-camera.git",
+    "directory": "packages/xiaomi-client-api"
+  },
+  "bugs": {
+    "url": "https://github.com/mirkokg/homebridge-xiaomi-camera/issues"
+  },
+  "homepage": "https://github.com/mirkokg/homebridge-xiaomi-camera/tree/main/packages/xiaomi-client-api#readme"
+}

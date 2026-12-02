@@ -1,0 +1,37 @@
+name: Release
+
+# Push a tag like v0.1.0 (matching the plugin's package.json version) to build
+# the installable plugin package and publish it as a GitHub release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Check that the tag matches the plugin version
+        run: |
+          version="$(node -p "require('./packages/homebridge-xiaomi/package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match plugin version $version" >&2
+            exit 1
+          fi
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run pack
+      - name: Add a stable file name for "latest" downloads
+        run: cp dist/homebridge-xiaomi-camera-*.tgz dist/homebridge-xiaomi-camera.tgz
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tgz --title "$GITHUB_REF_NAME" --generate-notes

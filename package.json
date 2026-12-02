@@ -1,0 +1,39 @@
+{
+  "name": "homebridge-xiaomi-camera-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/xiaomi-client-api",
+    "packages/homebridge-xiaomi"
+  ],
+  "scripts": {
+    "build": "npm run build -w xiaomi-client-api && npm run build -w homebridge-xiaomi-camera",
+    "pretest": "npm run build -w xiaomi-client-api",
+    "test": "npm test --workspaces",
+    "pretypecheck": "npm run build -w xiaomi-client-api",
+    "typecheck": "npm run typecheck --workspaces",
+    "auth": "npm run auth -w xiaomi-client-api --",
+    "devices": "npm run devices -w xiaomi-client-api --",
+    "probe": "npm run probe -w xiaomi-client-api --",
+    "homebridge": "npm run build -w xiaomi-client-api && npm run dev -w homebridge-xiaomi-camera --",
+    "pack": "bash scripts/pack-plugin.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "homebridge-config-ui-x": "^5.30.1",
+    "typescript": "^7.0.0",
+    "vitest": "^5.0.0"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": "^22.19.0 || ^24 || ^26"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mirkokg/homebridge-xiaomi-camera.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mirkokg/homebridge-xiaomi-camera/issues"
+  },
+  "homepage": "https://github.com/mirkokg/homebridge-xiaomi-camera#readme"
+}

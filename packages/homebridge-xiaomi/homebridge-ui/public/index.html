@@ -1,0 +1,266 @@
+<div id="xc-root">
+  <div id="xc-accounts" class="mb-3"></div>
+
+  <div id="xc-login" class="card card-body mb-3" style="display: none">
+    <h5 class="primary-text mb-3">Link Xiaomi account</h5>
+    <form id="xc-login-form">
+      <div class="form-group mb-2">
+        <label for="xc-username">Account (email, phone or Xiaomi ID)</label>
+        <input id="xc-username" class="form-control" autocomplete="username" required />
+      </div>
+      <div class="form-group mb-3">
+        <label for="xc-password">Password</label>
+        <input id="xc-password" type="password" class="form-control" autocomplete="current-password" required />
+        <small class="form-text text-muted">Used once to log in; only a token is saved.</small>
+      </div>
+      <button type="submit" class="btn btn-primary">Log in</button>
+      <button type="button" id="xc-login-cancel" class="btn btn-link">Cancel</button>
+    </form>
+
+    <form id="xc-captcha-form" style="display: none">
+      <p>Xiaomi wants a captcha. Type the characters in the image.</p>
+      <img id="xc-captcha-img" alt="captcha" class="mb-2" style="background: #fff; border-radius: 4px" />
+      <input id="xc-captcha" class="form-control mb-3" autocomplete="off" required />
+      <button type="submit" class="btn btn-primary">Continue</button>
+    </form>
+
+    <form id="xc-verify-form" style="display: none">
+      <p id="xc-verify-text"></p>
+      <input id="xc-verify" class="form-control mb-3" inputmode="numeric" autocomplete="one-time-code" required />
+      <button type="submit" class="btn btn-primary">Verify</button>
+    </form>
+  </div>
+
+  <div id="xc-cameras" class="mb-3"></div>
+</div>
+
+<script type="module">
+  const { homebridge } = window
+  const $ = (id) => document.getElementById(id)
+  const el = (tag, props = {}, ...children) => {
+    const e = Object.assign(document.createElement(tag), props)
+    for (const c of children) e.append(c)
+    return e
+  }
+
+  let config
+
+  async function loadConfig() {
+    const [c] = await homebridge.getPluginConfig()
+    config = c ?? { platform: 'XiaomiCamera', name: 'Xiaomi Camera' }
+    config.accounts ??= []
+    config.cameras ??= []
+  }
+
+  async function save(message) {
+    await homebridge.updatePluginConfig([config])
+    await homebridge.savePluginConfig()
+    homebridge.toast.success(message, 'Restart Homebridge to apply')
+    // Re-render the standard form so it shows what we just changed.
+    homebridge.hideSchemaForm()
+    homebridge.showSchemaForm()
+  }
+
+  // ---- accounts -----------------------------------------------------------
+
+  function renderAccounts() {
+    const box = $('xc-accounts')
+    box.replaceChildren()
+    if (!config.accounts.length) return
+    for (const a of config.accounts) {
+      const relogin = el('button', { className: 'btn btn-link btn-sm', textContent: 'Log in again' })
+      relogin.onclick = () => showLogin()
+      const remove = el('button', { className: 'btn btn-link btn-sm text-danger', textContent: 'Remove' })
+      remove.onclick = async () => {
+        config.accounts = config.accounts.filter((x) => x !== a)
+        await save('Account removed')
+        render()
+      }
+      box.append(
+        el(
+          'div',
+          { className: 'd-flex align-items-center' },
+          el('i', { className: 'fa fa-user-circle mr-2 me-2' }),
+          el('span', { textContent: `Xiaomi account ${a.userId} (server ${a.region || 'cn'})` }),
+          relogin,
+          remove,
+        ),
+      )
+    }
+    const add = el('button', { className: 'btn btn-link btn-sm p-0', textContent: '+ Link another account' })
+    add.onclick = () => showLogin()
+    box.append(add)
+  }
+
+  // ---- login --------------------------------------------------------------
+
+  function showForm(id) {
+    for (const f of ['xc-login-form', 'xc-captcha-form', 'xc-verify-form']) $(f).style.display = f === id ? '' : 'none'
+  }
+
+  function showLogin() {
+    $('xc-login').style.display = ''
+    $('xc-login-cancel').style.display = config.accounts.length ? '' : 'none'
+    showForm('xc-login-form')
+    homebridge.hideSchemaForm()
+    $('xc-username').focus()
+  }
+
+  function hideLogin() {
+    $('xc-login').style.display = 'none'
+    $('xc-password').value = ''
+    homebridge.showSchemaForm()
+  }
+
+  async function runStep(path, body) {
+    homebridge.showSpinner()
+    try {
+      const res = await homebridge.request(path, body)
+      if (res.captcha) {
+        $('xc-captcha-img').src = `data:image/jpeg;base64,${res.captcha}`
+        $('xc-captcha').value = ''
+        showForm('xc-captcha-form')
+        $('xc-captcha').focus()
+      } else if (res.verify) {
+        $('xc-verify-text').textContent = `Xiaomi sent a verification code to ${res.verify}. Enter it here.`
+        $('xc-verify').value = ''
+        showForm('xc-verify-form')
+        $('xc-verify').focus()
+      } else if (res.account) {
+        await onLoggedIn(res.account, res.cameras)
+      }
+    } catch (e) {
+      homebridge.toast.error(e.message || String(e), 'Xiaomi login failed')
+      if (path !== '/login') showForm('xc-login-form')
+    } finally {
+      homebridge.hideSpinner()
+    }
+  }
+
+  async function onLoggedIn(account, cameras) {
+    const i = config.accounts.findIndex((a) => String(a.userId) === String(account.userId))
+    if (i >= 0) config.accounts[i] = account
+    else config.accounts.push(account)
+    hideLogin()
+    await save(`Linked account ${account.userId}, ${cameras.length} camera(s) found`)
+    renderAccounts()
+    renderCameras([{ account, cameras }])
+  }
+
+  $('xc-login-form').onsubmit = (ev) => {
+    ev.preventDefault()
+    runStep('/login', { username: $('xc-username').value, password: $('xc-password').value })
+  }
+  $('xc-captcha-form').onsubmit = (ev) => {
+    ev.preventDefault()
+    runStep('/captcha', { code: $('xc-captcha').value })
+  }
+  $('xc-verify-form').onsubmit = (ev) => {
+    ev.preventDefault()
+    runStep('/verify', { code: $('xc-verify').value })
+  }
+  $('xc-login-cancel').onclick = () => hideLogin()
+
+  // ---- cameras ------------------------------------------------------------
+
+  const override = (did) => config.cameras.find((c) => String(c.did) === String(did))
+
+  async function setExposed(did, exposed) {
+    let o = override(did)
+    if (!o) {
+      o = { did }
+      config.cameras.push(o)
+    }
+    if (exposed) delete o.hide
+    else o.hide = true
+    // Drop entries that no longer override anything.
+    config.cameras = config.cameras.filter((c) => Object.keys(c).some((k) => k !== 'did'))
+    await save(exposed ? 'Camera will be shown in HomeKit' : 'Camera will be hidden from HomeKit')
+  }
+
+  function renderCameras(lists) {
+    const box = $('xc-cameras')
+    box.replaceChildren()
+    if (!lists.length) return
+    box.append(el('h5', { className: 'primary-text', textContent: 'Cameras' }))
+    box.append(el('p', { className: 'text-muted small mb-2', textContent: 'Choose which cameras appear in HomeKit.' }))
+    for (const { account, cameras, error } of lists) {
+      if (error) {
+        box.append(el('div', { className: 'alert alert-warning', textContent: `Account ${account.userId}: ${error}` }))
+        continue
+      }
+      if (!cameras.length) {
+        box.append(el('p', { textContent: `No cameras on account ${account.userId} (server ${account.region}).` }))
+        continue
+      }
+      const list = el('ul', { className: 'list-group mb-2' })
+      for (const cam of cameras) {
+        const id = `xc-cam-${cam.did}`
+        const toggle = el('input', { type: 'checkbox', className: 'custom-control-input form-check-input', id })
+        toggle.checked = !override(cam.did)?.hide
+        toggle.onchange = () => setExposed(cam.did, toggle.checked)
+        const label = el('label', { className: 'custom-control-label form-check-label', htmlFor: id })
+        label.append(
+          el('strong', { textContent: override(cam.did)?.name || cam.name || cam.model }),
+          el('span', {
+            className: `badge ml-2 ms-2 ${cam.isOnline ? 'badge-success bg-success' : 'badge-secondary bg-secondary'}`,
+            textContent: cam.isOnline ? 'online' : 'offline',
+          }),
+          el('div', { className: 'small text-muted', textContent: `${cam.model} · ${cam.localip || 'no LAN IP'} · did ${cam.did}` }),
+        )
+        list.append(
+          el(
+            'li',
+            { className: 'list-group-item' },
+            el('div', { className: 'custom-control custom-switch form-check form-switch' }, toggle, label),
+          ),
+        )
+      }
+      box.append(list)
+    }
+  }
+
+  async function loadCameras() {
+    const lists = []
+    let tokenChanged = false
+    for (const account of config.accounts) {
+      try {
+        const res = await homebridge.request('/cameras', account)
+        if (res.passToken) {
+          account.passToken = res.passToken
+          tokenChanged = true
+        }
+        lists.push({ account, cameras: res.cameras })
+      } catch (e) {
+        lists.push({ account, error: e.message || String(e) })
+      }
+    }
+    if (tokenChanged) {
+      await homebridge.updatePluginConfig([config])
+      await homebridge.savePluginConfig()
+    }
+    renderCameras(lists)
+  }
+
+  // ---- start --------------------------------------------------------------
+
+  async function render() {
+    await loadConfig()
+    renderAccounts()
+    $('xc-cameras').replaceChildren()
+    if (!config.accounts.length) {
+      homebridge.hideSpinner()
+      showLogin()
+      return
+    }
+    homebridge.showSchemaForm()
+    try {
+      await loadCameras()
+    } finally {
+      homebridge.hideSpinner()
+    }
+  }
+
+  homebridge.showSpinner()
+  render()
+</script>

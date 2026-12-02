@@ -1,0 +1,122 @@
+{
+  "pluginAlias": "XiaomiCamera",
+  "pluginType": "platform",
+  "singular": true,
+  "customUi": true,
+  "customUiPath": "./lib/homebridge-ui",
+  "headerDisplay": "Xiaomi Mi Home cameras streamed locally to HomeKit. Log in above and choose which cameras to show. The camera and Homebridge must be on the same LAN; internet access is needed to fetch encryption keys.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": { "title": "Name", "type": "string", "default": "Xiaomi Camera" },
+      "accounts": {
+        "title": "Xiaomi accounts",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "userId": { "title": "User ID", "type": "string", "required": true },
+            "passToken": { "title": "Pass token", "type": "string", "required": true, "description": "Set by logging in above (or `npm run auth`). Keep it secret." },
+            "region": {
+              "title": "Server region",
+              "type": "string",
+              "default": "cn",
+              "oneOf": [
+                { "title": "China (cn)", "enum": ["cn"] },
+                { "title": "Europe (de)", "enum": ["de"] },
+                { "title": "India (i2)", "enum": ["i2"] },
+                { "title": "Russia (ru)", "enum": ["ru"] },
+                { "title": "Singapore (sg)", "enum": ["sg"] },
+                { "title": "United States (us)", "enum": ["us"] },
+                { "title": "India alt (in)", "enum": ["in"] },
+                { "title": "Taiwan (tw)", "enum": ["tw"] }
+              ]
+            }
+          }
+        }
+      },
+      "ffmpegPath": { "title": "FFmpeg path", "type": "string", "placeholder": "ffmpeg-for-homebridge or ffmpeg", "description": "Leave empty to use ffmpeg-for-homebridge if installed, otherwise ffmpeg on PATH." },
+      "videoEncoder": {
+        "title": "Video encoder",
+        "type": "string",
+        "default": "copy",
+        "oneOf": [
+          { "title": "copy (pass the camera's H.264 through; H.265 cameras use libx264)", "enum": ["copy"] },
+          { "title": "libx264 (software)", "enum": ["libx264"] },
+          { "title": "h264_videotoolbox (macOS hardware)", "enum": ["h264_videotoolbox"] },
+          { "title": "h264_v4l2m2m (Raspberry Pi hardware)", "enum": ["h264_v4l2m2m"] }
+        ]
+      },
+      "maxBitrate": { "title": "Max video bitrate (kbit/s)", "type": "integer", "minimum": 100, "description": "Optional cap on top of what HomeKit requests." },
+      "keepConnected": { "title": "Keep cameras connected", "type": "boolean", "default": false, "description": "Keep a permanent connection for instant snapshots and streams. Uses a camera streaming slot and LAN bandwidth all the time." },
+      "idleTimeoutSeconds": { "title": "Idle timeout (seconds)", "type": "integer", "default": 30, "minimum": 0, "description": "Close the camera connection this long after the last viewer leaves." },
+      "debug": { "title": "Debug logging", "type": "boolean", "default": false },
+      "cameras": {
+        "title": "Camera overrides",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "did": { "title": "Device ID (did)", "type": "string", "required": true },
+            "name": { "title": "Name", "type": "string" },
+            "hide": { "title": "Hide this camera", "type": "boolean", "default": false },
+            "subtype": { "title": "Quality (subtype)", "type": "string", "placeholder": "hd", "description": "hd, sd, auto or 0-5. Some models need 3 for HD." },
+            "channel": { "title": "Lens (channel)", "type": "string", "placeholder": "1", "description": "2 for the second lens of dual cameras." },
+            "transport": {
+              "title": "CS2 transport",
+              "type": "string",
+              "oneOf": [
+                { "title": "Auto", "enum": [""] },
+                { "title": "UDP", "enum": ["udp"] },
+                { "title": "TCP", "enum": ["tcp"] }
+              ]
+            },
+            "disableAudio": { "title": "Disable audio", "type": "boolean", "default": false },
+            "disableTalkback": { "title": "Disable two-way audio", "type": "boolean", "default": false },
+            "motion": { "title": "Add motion sensor", "type": "boolean", "default": false }
+          }
+        }
+      }
+    }
+  },
+  "layout": [
+    "name",
+    {
+      "key": "accounts",
+      "type": "array",
+      "orderable": false,
+      "buttonText": "Add account",
+      "items": ["accounts[].userId", "accounts[].passToken", "accounts[].region"]
+    },
+    {
+      "type": "fieldset",
+      "title": "Streaming",
+      "expandable": true,
+      "items": ["ffmpegPath", "videoEncoder", "maxBitrate", "keepConnected", "idleTimeoutSeconds", "debug"]
+    },
+    {
+      "type": "fieldset",
+      "title": "Cameras",
+      "expandable": true,
+      "items": [
+        {
+          "key": "cameras",
+          "type": "array",
+          "orderable": false,
+          "buttonText": "Add camera override",
+          "items": [
+            "cameras[].did",
+            "cameras[].name",
+            "cameras[].hide",
+            "cameras[].subtype",
+            "cameras[].channel",
+            "cameras[].transport",
+            "cameras[].disableAudio",
+            "cameras[].disableTalkback",
+            "cameras[].motion"
+          ]
+        }
+      ]
+    }
+  ]
+}

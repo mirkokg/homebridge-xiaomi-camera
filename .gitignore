@@ -1,0 +1,11 @@
+node_modules
+lib
+coverage
+*.log
+*.tgz
+.DS_Store
+
+# Secrets and local test Homebridge: never commit these
+.xiaomi-token.json
+.homebridge
+dist
