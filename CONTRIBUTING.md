@@ -15,6 +15,9 @@ Node.js runs the TypeScript sources directly, so the CLI tools need no build.
 The code uses only erasable TypeScript syntax (no enums or parameter
 properties).
 
+Start with [docs/PROTOCOL.md](docs/PROTOCOL.md) for an overview of the
+protocol and where each part lives in the code.
+
 ## Testing with a real camera
 
 Run these on a machine on the same LAN as the camera, in order:

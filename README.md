@@ -53,6 +53,10 @@ options and troubleshooting.
 | `legacy` format (Aqara G2, IMILAB A1, Xiaobai, Mijia v2, Dafang, Xiaofang) | ported |
 | Two-way audio (PCMA, PCM, Opus) | ported (miss only, as in go2rtc), verified on a real camera |
 
+[docs/PROTOCOL.md](docs/PROTOCOL.md) explains the whole protocol with diagrams:
+the cloud, the key exchange, CS2, TUTK, the miss and legacy formats, and the
+path to Apple Home.
+
 ## Repository layout
 
 | Path | What it is |
@@ -60,6 +64,7 @@ options and troubleshooting.
 | [`packages/homebridge-xiaomi`](packages/homebridge-xiaomi) | The Homebridge plugin, published as `homebridge-xiaomi-camera` |
 | [`packages/xiaomi-client-api`](packages/xiaomi-client-api) | The camera and cloud client, usable on its own, plus CLI tools |
 | [`tools/go2rtc-diff`](tools/go2rtc-diff) | Builds go2rtc's original Go code for differential tests |
+| [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | How the protocol works, with diagrams |
 
 ## Development
 
