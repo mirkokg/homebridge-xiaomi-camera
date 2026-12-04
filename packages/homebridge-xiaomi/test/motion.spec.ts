@@ -76,4 +76,19 @@ describe('MotionPoller', () => {
     expect(fetch.mock.calls.length).toBe(calls)
     expect(calls).toBeGreaterThanOrEqual(3)
   })
+
+  it('polls at the new interval after setInterval', async () => {
+    const fetch = vi.fn(async () => [])
+    const poller = new MotionPoller({ name: 'c', log: silentLogger, intervalMs: 1000, fetch, onEvent: () => {} })
+    poller.start()
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    poller.setInterval(10000)
+    // The poll already scheduled still runs after 1 s; the next one waits 10 s.
+    await vi.advanceTimersByTimeAsync(9500)
+    expect(fetch).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(fetch).toHaveBeenCalledTimes(5)
+    poller.stop()
+  })
 })

@@ -16,7 +16,12 @@ vi.mock('@eneris/push-receiver', () => ({
 }))
 
 import type { XiaomiCloud } from '../cloud.ts'
-import { parsePushPayload, pushRegionName, XiaomiPush, type PushState } from '../push/xiaomi-push.ts'
+import { parsePushMessage } from '../push/message.ts'
+import { MIPUSH_CLIENT_ATTRS, MIPUSH_CLOUD_ATTRS, pushRegionName } from '../push/mi-home.ts'
+import { XiaomiPush, type PushState } from '../push/xiaomi-push.ts'
+import { CLIENT_ATTRS, CLOUD_ATTRS } from './mipush-fixtures.ts'
+
+const eventsOf = (data: Record<string, unknown>) => parsePushMessage(data)?.events ?? []
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -34,6 +39,11 @@ function fakeCloud() {
 const DEVICE = { userId: '1', token: 't', ssecurity: 's', devId: 'dev1' }
 
 describe('xiaomi push', () => {
+  it('binds with the attributes the SDK test vectors were made with', () => {
+    expect(MIPUSH_CLIENT_ATTRS).toBe(CLIENT_ATTRS)
+    expect(MIPUSH_CLOUD_ATTRS).toBe(CLOUD_ATTRS)
+  })
+
   it('pushRegionName maps server codes to the names the app sends', () => {
     expect(['de', 'i2', 'ru', 'sg', 'us', 'cn'].map(pushRegionName)).toEqual([
       'Europe',
@@ -139,7 +149,7 @@ describe('xiaomi push', () => {
     expect(events).toEqual(['9:event.motion'])
   })
 
-  it('parsePushPayload reads device attributes out of the payload envelope', () => {
+  it('parsePushMessage reads device attributes out of the payload envelope', () => {
     const payload = JSON.stringify({
       msgid: 'm1',
       type: 'device',
@@ -152,21 +162,21 @@ describe('xiaomi push', () => {
         ],
       },
     })
-    expect(parsePushPayload({ 'mi.message_id': 'x', payload })).toEqual([
+    expect(eventsOf({ 'mi.message_id': 'x', payload })).toEqual([
       { did: '42', model: 'isa.camera.hlc7', type: 'event.motion', time: 1700000000000, value: '["x"]', msgId: 'm1' },
       { did: '42', model: 'isa.camera.hlc7', type: 'prop.power', time: 1700000000123, value: '["on"]', msgId: 'm1' },
     ])
   })
 
-  it('parsePushPayload falls back to "data" and ignores other message types', () => {
+  it('parsePushMessage falls back to "data" and ignores other message types', () => {
     const batch = JSON.stringify({ type: 'device_batch', data: { did: '7', attrs: [{ key: 'event.x', time: 1700000000 }] } })
-    expect(parsePushPayload({ payload: batch })).toMatchObject([{ did: '7', type: 'event.x' }])
-    expect(parsePushPayload({ payload: JSON.stringify({ type: 'share', body: { did: '7', attrs: [{ key: 'a' }] } }) })).toEqual([])
-    expect(parsePushPayload({ payload: JSON.stringify({ type: 'device', body: { did: '7' } }) })).toEqual([])
+    expect(eventsOf({ payload: batch })).toMatchObject([{ did: '7', type: 'event.x' }])
+    expect(eventsOf({ payload: JSON.stringify({ type: 'share', body: { did: '7', attrs: [{ key: 'a' }] } }) })).toEqual([])
+    expect(eventsOf({ payload: JSON.stringify({ type: 'device', body: { did: '7' } }) })).toEqual([])
     // The app ignores device bodies that carry a subtype.
     const routed = { type: 'device', body: { did: '7', subtype: 'routerChanged', attrs: [{ key: 'event.x' }] } }
-    expect(parsePushPayload({ payload: JSON.stringify(routed) })).toEqual([])
-    expect(parsePushPayload({ payload: 'not json' })).toEqual([])
-    expect(parsePushPayload({ foo: 'bar' })).toEqual([])
+    expect(eventsOf({ payload: JSON.stringify(routed) })).toEqual([])
+    expect(eventsOf({ payload: 'not json' })).toEqual([])
+    expect(eventsOf({ foo: 'bar' })).toEqual([])
   })
 })

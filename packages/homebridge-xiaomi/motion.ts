@@ -58,6 +58,11 @@ export class MotionPoller {
     clearTimeout(this.timer)
   }
 
+  /** Takes effect from the next poll. */
+  setInterval(intervalMs: number) {
+    this.opts.intervalMs = intervalMs
+  }
+
   async poll(): Promise<CameraEvent[]> {
     if (this.stopped) return []
     const now = this.opts.now()

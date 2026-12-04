@@ -56,7 +56,6 @@ export interface ResolvedCameraConfig {
   maxBitrate?: number
   keepConnected: boolean
   idleTimeoutSeconds: number
-  pushEvents: boolean
   debug: boolean
 }
 
@@ -107,7 +106,6 @@ export function resolveCameraConfig(
     maxBitrate: config.maxBitrate,
     keepConnected: config.keepConnected,
     idleTimeoutSeconds: Math.max(0, config.idleTimeoutSeconds),
-    pushEvents: config.pushEvents,
     debug: config.debug,
   }
 }

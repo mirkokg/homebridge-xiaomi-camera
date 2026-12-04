@@ -50,7 +50,7 @@ flowchart TB
     FCM["Google FCM<br/>mtalk.google.com"]
 
     subgraph Plugin["Homebridge plugin"]
-        POLL["MotionPoller<br/>every 10 s (60 s with push)"]
+        POLL["MotionPoller<br/>every 10 s (60 s once push runs)"]
         PUSH["XiaomiPush<br/>one per account"]
         HOLD["MotionHold<br/>on now, off after 30 s quiet"]
         SENSOR["HomeKit motion sensor"]
@@ -159,7 +159,8 @@ restart, so the registration steps normally run only once.
 
 ## 4. Registration
 
-`push/xiaomi-push.ts` `XiaomiPush.start()`.
+`push/xiaomi-push.ts` `XiaomiPush.start()`; the app's keys, version strings and
+region names are in `push/mi-home.ts`.
 
 ```mermaid
 sequenceDiagram
@@ -280,6 +281,18 @@ struct that also names the app and the sender. A reply may be wrapped as
 `PUSH` + gzip, which `unwrapPushFrame` removes. Each step has a timeout and
 fails at once if the socket closes.
 
+`BIND` also carries two attribute strings in the SDK's format, `key:value`
+pairs joined by commas: `client_attrs` (SDK and Android versions) and
+`cloud_attrs` (`appid:…,locale:en_US,sync:1`).
+
+### How the encoding is checked
+
+The expected bytes in `test/mipush-codec.spec.ts` were not produced by this
+code. They come from the push SDK's own classes, decompiled from the Mi Home
+app and run on a desktop JVM with fixed, made-up inputs
+(`test/mipush-fixtures.ts`). `node test/mipush-dump.ts` prints the same eight
+values from this code, so the two outputs can be compared line by line.
+
 ## 6. Subscribing and renewing
 
 `/mipush/eventsub` subscribes one camera:
@@ -312,7 +325,8 @@ plugin does it every 12 hours.
 
 ## 7. Incoming messages
 
-`push/xiaomi-push.ts` `parsePushMessage` and `XiaomiPush.receive`. An FCM data message has
+`push/message.ts` `parsePushMessage` and `push/xiaomi-push.ts`
+`XiaomiPush.receive`. An FCM data message has
 two fields the app reads: `mi.message_id` and `payload`. The payload is a JSON
 envelope:
 
@@ -357,13 +371,13 @@ flowchart TB
 ## 8. In the plugin
 
 [`platform.ts`](../packages/homebridge-xiaomi/platform.ts),
-[`push/push-events.ts`](../packages/homebridge-xiaomi/push/push-events.ts),
-[`push/push-log.ts`](../packages/homebridge-xiaomi/push/push-log.ts).
+[`push/events.ts`](../packages/homebridge-xiaomi/push/events.ts),
+[`push/log.ts`](../packages/homebridge-xiaomi/push/log.ts).
 
 ```mermaid
 sequenceDiagram
     participant PL as Platform
-    participant PE as push-events
+    participant PE as push/events
     participant XP as XiaomiPush
     participant CA as CameraAccessory
     participant UI as Settings page
@@ -375,6 +389,7 @@ sequenceDiagram
         alt started
             XP-->>PE: ready
             PE->>PE: log "registration"
+            PL->>CA: pushStarted (event log every 60 s)
         else failed
             XP-->>PE: error
             PE->>PE: log "error"
@@ -394,8 +409,9 @@ sequenceDiagram
 
 Push is best effort: one connection per account, started after the cameras are
 published, and only if at least one camera of that account has a motion sensor.
-If it cannot start, a warning is logged and nothing else changes. With push on,
-the event log is still polled, every 60 seconds instead of every 10.
+If it cannot start, a warning is logged and nothing else changes. Once push
+runs for a camera, its event log is still polled, every 60 seconds instead of
+every 10.
 
 Two files are written to the Homebridge storage folder:
 
@@ -420,6 +436,12 @@ motion means the cloud is not sending that camera's events over this channel.
 
 ## 9. What is not known yet
 
+- **Whether camera events arrive at all.** Registration and subscription are
+  accepted by Xiaomi. But in listening runs made while this was developed
+  (two cameras on the `cn` server, from a few minutes up to nine hours, with
+  an earlier version of the registration calls) no message was received. The
+  calls now match the app more closely; that has not been tried against a
+  moving camera yet.
 - **Which events a camera sends.** The app hands the `attrs` to per-device
   plugins, so the key a given camera uses for motion is not fixed. The plugin
   treats every `event.*` attribute as motion; the log shows the real keys.

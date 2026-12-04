@@ -130,6 +130,7 @@ interface AuthState {
 export class XiaomiCloud extends EventEmitter<CloudEvents> {
   private sid: string
   private cookies = ''
+  private serviceToken = ''
   private ssecurity = Buffer.alloc(0)
   private _userId = ''
   private _passToken = ''
@@ -361,6 +362,7 @@ export class XiaomiCloud extends EventEmitter<CloudEvents> {
     if (!serviceToken) throw new MissingServiceTokenError()
     if (!this.ssecurity.length) throw new Error('xiaomi: missing ssecurity')
 
+    this.serviceToken = serviceToken
     this.cookies = `userId=${this._userId}; cUserId=${cUserId}; serviceToken=${serviceToken}`
     this.auth = undefined
   }
@@ -460,9 +462,8 @@ export class XiaomiCloud extends EventEmitter<CloudEvents> {
       const path = '/common/app/get/eventlist'
       const { signedNonce, values } = encodeValues('GET', path, params, this.ssecurity)
       const query = form({ ...values, ssecurity: this.ssecurity.toString('base64') })
-      const serviceToken = /serviceToken=([^;]*)/.exec(this.cookies)?.[1] ?? ''
       const res = await httpOnce('GET', `${CAMERA_API}${path}?${query}`, {
-        cookies: `userId=${this._userId}; serviceToken=${serviceToken}; yetAnotherServiceToken=${serviceToken}`,
+        cookies: `userId=${this._userId}; serviceToken=${this.serviceToken}; yetAnotherServiceToken=${this.serviceToken}`,
         headers: { 'MIOT-ENCRYPT-ALGORITHM': 'ENCRYPT-RC4' },
       })
       if (res.status !== 200) throw new HttpStatusError(`xiaomi: camera events HTTP ${res.status}`, res.status)

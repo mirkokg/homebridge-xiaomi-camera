@@ -10,6 +10,11 @@ import { SnapshotService } from './snapshot.ts'
 
 export const pluginVersion = '0.1.0'
 
+/** How often the cloud event log is read for a motion sensor. */
+const EVENT_LOG_POLL_MS = 10_000
+/** The same, once push delivers the camera's events. */
+const EVENT_LOG_FALLBACK_POLL_MS = 60_000
+
 export class CameraAccessory {
   readonly manager: SessionManager
   readonly source: CameraSource
@@ -76,11 +81,10 @@ export class CameraAccessory {
       const detected = sensor.getCharacteristic(hap.Characteristic.MotionDetected)
       detected.updateValue(false)
       this.motionHold = new MotionHold((on) => detected.updateValue(on))
-      // With push events on, the event log is only a slow fallback.
       this.motion = new MotionPoller({
         name,
         log,
-        intervalMs: cfg.pushEvents ? 60000 : 10000,
+        intervalMs: EVENT_LOG_POLL_MS,
         fetch: (begin, end) => cloud.getCameraEvents(device.region, device.did, device.model, begin, end),
         onEvent: (event) => this.notifyMotion(event.type || 'event', 'event log'),
       })
@@ -98,6 +102,11 @@ export class CameraAccessory {
   /** True when this camera has a motion sensor in HomeKit. */
   get hasMotionSensor() {
     return this.motionHold !== undefined
+  }
+
+  /** Push delivers this camera's events now: the event log becomes a slow fallback. */
+  pushStarted() {
+    this.motion?.setInterval(EVENT_LOG_FALLBACK_POLL_MS)
   }
 
   /** Reports motion on the sensor; it clears by itself after a quiet period. */

@@ -3,26 +3,23 @@ import { EventEmitter } from 'node:events'
 import { PushReceiver } from '@eneris/push-receiver'
 import type { Types as PushTypes } from '@eneris/push-receiver/dist/client.js'
 import type { XiaomiCloud, XiaomiDevice } from '../cloud.ts'
-import { MiPushChannel } from './mipush/channel.ts'
 import type { Logger } from '../types.ts'
 import { silentLogger } from '../types.ts'
+import { type CameraPushEvent, type PushMessage, parsePushMessage } from './message.ts'
+import {
+  MI_HOME_APP_VER,
+  MI_HOME_FCM,
+  MI_HOME_MIPUSH,
+  MI_HOME_OS,
+  MIPUSH_CLIENT_ATTRS,
+  MIPUSH_CLOUD_ATTRS,
+  PUSH_TYPE_FCM,
+  PUSH_TYPE_MIPUSH,
+  pushRegion,
+  pushRegionName,
+} from './mi-home.ts'
+import { MiPushChannel } from './mipush/channel.ts'
 
-export const MI_HOME_FCM = {
-  projectId: 'mihome-83ec0',
-  appId: '1:306021116245:android:3c24cb6489e0c78334a7dc',
-  apiKey: 'AIzaSyCMPQ-X4NCK8muulm4naOxkh-CTT-Nz1rU',
-  messagingSenderId: '306021116245',
-} as const
-
-/** The Mi Home app's MiPush identity (international build). */
-export const MI_HOME_MIPUSH = {
-  appId: '2882303761517233197',
-  appKey: '5541723310197',
-  packageName: 'com.xiaomi.smarthome',
-} as const
-
-const MI_HOME_APP_VER = '11.10.702'
-const MI_HOME_OS = '30-0'
 /** Lifetime of an event subscription in seconds; the Mi Home app never asks for more than 180. */
 const SUBSCRIPTION_EXPIRE_S = 180
 /** Subscriptions are renewed before they expire. */
@@ -31,27 +28,8 @@ const SUBSCRIPTION_RENEW_MS = 150 * 1000
 const REGISTRATION_RENEW_MS = 12 * 3600 * 1000
 /** How many message ids are remembered to drop repeated deliveries. */
 const RECENT_MESSAGES = 50
-const PUSH_TYPE_MIPUSH = 0
-const PUSH_TYPE_FCM = 3
 
 const randomHex = (bytes: number) => randomBytes(bytes).toString('hex')
-
-/**
- * Per cloud server region: the MiPush registration host, and the region name
- * the Mi Home app sends when it registers a push id (not the server code).
- */
-const PUSH_REGIONS: Record<string, { registerHost: string; name: string }> = {
-  de: { registerHost: 'fr.register.xmpush.global.xiaomi.com', name: 'Europe' },
-  i2: { registerHost: 'fr.register.xmpush.global.xiaomi.com', name: 'India' },
-  in: { registerHost: 'idmb.register.xmpush.global.xiaomi.com', name: 'Global' },
-  ru: { registerHost: 'ru.register.xmpush.global.xiaomi.com', name: 'Russia' },
-  sg: { registerHost: 'register.xmpush.global.xiaomi.com', name: 'Singapore' },
-}
-const DEFAULT_PUSH_REGION = { registerHost: 'register.xmpush.global.xiaomi.com', name: 'Global' }
-
-const pushRegion = (region: string) => PUSH_REGIONS[region.toLowerCase()] ?? DEFAULT_PUSH_REGION
-
-export const pushRegionName = (region: string) => pushRegion(region).name
 
 export interface MiPushDevice {
   userId: string
@@ -67,47 +45,16 @@ export interface PushState {
   persistentIds?: string[]
 }
 
-/** One attribute of a device push: an event the camera fired or a property it changed. */
-export interface CameraPushEvent {
-  did: string
-  model: string
-  /** The attribute key, for example `event.motion` or `prop.power`. */
-  type: string
-  /** Milliseconds since the epoch. */
-  time: number
-  /** The attribute value as the cloud sent it (usually a JSON array in a string). */
-  value: unknown
-  /** The cloud's id of the push message, the same for all its attributes. */
-  msgId: string
-}
-
 export type RegIdProvider = (device: MiPushDevice, log: Logger) => Promise<string>
 
 /** Obtains a MiPush regId for the device over the MiPush channel. */
 export const miPushChannelRegIdProvider: RegIdProvider = async (device, log) => {
   const ch = new MiPushChannel({ deviceId: device.devId, log, timeoutMs: 20000 })
+  const session = { chid: '5', userId: device.userId, security: device.ssecurity, resource: 'a' + randomHex(3) }
   try {
     await ch.connect()
-    const resource = 'a' + randomHex(3)
-    await ch.bind({
-      chid: '5',
-      userId: device.userId,
-      token: device.token,
-      security: device.ssecurity,
-      resource,
-      cloudAttrs: `appid=${MI_HOME_MIPUSH.appId}&locale=en_US&sync=1`,
-    })
-    return await ch.register({
-      chid: '5',
-      userId: device.userId,
-      resource,
-      security: device.ssecurity,
-      appId: MI_HOME_MIPUSH.appId,
-      appKey: MI_HOME_MIPUSH.appKey,
-      packageName: MI_HOME_MIPUSH.packageName,
-      regSecret: randomHex(3),
-      appVersion: '0',
-    })
+    await ch.bind({ ...session, token: device.token, clientAttrs: MIPUSH_CLIENT_ATTRS, cloudAttrs: MIPUSH_CLOUD_ATTRS })
+    return await ch.register({ ...session, ...MI_HOME_MIPUSH, regSecret: randomHex(3), appVersion: '0' })
   } finally {
     ch.close()
   }
@@ -129,14 +76,6 @@ export interface XiaomiPushOptions {
   log?: Logger
 }
 
-/** A push message as the cloud sent it, with the device events it carries (if any). */
-export interface PushMessage {
-  msgId: string
-  /** The cloud's message type, for example `device`, `device_batch` or `share`. */
-  type: string
-  events: CameraPushEvent[]
-}
-
 interface PushEvents {
   /** One attribute of a device message. */
   event: [CameraPushEvent]
@@ -144,50 +83,6 @@ interface PushEvents {
   message: [PushMessage]
   ready: []
   error: [Error]
-}
-
-/**
- * Reads an FCM data message the way the Mi Home app does. `data.payload` is a
- * JSON envelope
- *   { msgid, type, body | data: { did, model, subtype, attrs: [{ key, value, time }] } }
- * Only the types "device" and "device_batch" carry device attributes, and the
- * app ignores bodies that have a subtype. Returns undefined when the message
- * has no readable payload.
- */
-export function parsePushMessage(data: Record<string, unknown>): PushMessage | undefined {
-  if (typeof data?.payload !== 'string') return undefined
-  let envelope: any
-  try {
-    envelope = JSON.parse(data.payload)
-  } catch {
-    return undefined
-  }
-  if (!envelope || typeof envelope !== 'object') return undefined
-  const msgId = String(envelope.msgid ?? '')
-  const type = String(envelope.type ?? '')
-  const body = envelope.body ?? envelope.data
-  const isDevice = type === 'device' || type === 'device_batch'
-  if (!isDevice || !body?.did || body.subtype || !Array.isArray(body.attrs)) return { msgId, type, events: [] }
-  const events = body.attrs
-    .filter((attr: any) => attr && typeof attr.key === 'string')
-    .map((attr: any): CameraPushEvent => {
-      const time = Number(attr.time) || 0
-      return {
-        did: String(body.did),
-        model: String(body.model ?? ''),
-        type: attr.key,
-        // The cloud sends seconds or milliseconds.
-        time: time <= 0 ? Date.now() : time < 1e10 ? time * 1000 : time,
-        value: attr.value,
-        msgId,
-      }
-    })
-  return { msgId, type, events }
-}
-
-/** The device events of an FCM data message; empty for anything else. */
-export function parsePushPayload(data: Record<string, unknown>): CameraPushEvent[] {
-  return parsePushMessage(data)?.events ?? []
 }
 
 export class XiaomiPush extends EventEmitter<PushEvents> {

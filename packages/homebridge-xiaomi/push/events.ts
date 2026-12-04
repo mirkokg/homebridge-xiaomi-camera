@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { XiaomiPush } from 'xiaomi-client-api'
 import type { CameraPushEvent, Logger, PushState, XiaomiCloud, XiaomiDevice } from 'xiaomi-client-api'
-import { type PushLog, shorten } from './push-log.ts'
+import { type PushLog, shorten } from './log.ts'
 
 export interface PushEventsOptions {
   userId: string

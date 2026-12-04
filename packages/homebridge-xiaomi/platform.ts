@@ -7,8 +7,8 @@ import type { AccountConfig, XiaomiPlatformConfig } from './config.ts'
 import { normalizeConfig, resolveCameraConfig, updateHomebridgeConfig } from './config.ts'
 import { hap } from './hap.ts'
 import { toLogger } from './log.ts'
-import { startPushEvents } from './push/push-events.ts'
-import { PushLog } from './push/push-log.ts'
+import { startPushEvents } from './push/events.ts'
+import { PushLog } from './push/log.ts'
 
 export const platformName = 'XiaomiCamera'
 export const pluginName = 'homebridge-xiaomi-camera'
@@ -106,8 +106,9 @@ export class XiaomiCameraPlatform implements DynamicPlatformPlugin {
           if (event.type.startsWith('event.')) this.cameras.get(event.did)?.notifyMotion(event.type, 'push')
         },
       })
-      if (this.stopped) push.stop()
-      else this.pushes.push(push)
+      if (this.stopped) return push.stop()
+      this.pushes.push(push)
+      for (const d of withSensor) this.cameras.get(d.did)?.pushStarted()
       this.log.info(`Push events: listening for ${withSensor.length} camera(s) of account ${account.userId}`)
     } catch (e) {
       this.log.warn(`Push events could not start for account ${account.userId}: ${(e as Error)?.message ?? e}. Using the event log instead.`)
