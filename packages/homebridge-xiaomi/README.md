@@ -16,9 +16,11 @@ Features:
 - One shared camera connection for all viewers and snapshots. Cameras allow only
   a few simultaneous streams.
 - Optional permanent connection (`keepConnected`) for instant start.
-- Settings page in the Homebridge UI: log in to your Mi account (captcha and
-  email or SMS verification included), then choose which cameras to show.
-  Several accounts are supported.
+- Optional motion sensor per camera, from the camera's cloud event log.
+  Experimental: events through Xiaomi push notifications, for a faster sensor.
+- Settings page in the Homebridge UI: log in to your Mi account (password with
+  captcha and email or SMS verification, or a QR code), choose which cameras to
+  show, and change camera settings. Several accounts are supported.
 
 ## Install
 
@@ -52,12 +54,47 @@ Open the plugin's **Settings** in the Homebridge UI:
    If Xiaomi asks for a captcha, the image is shown on the page. If it sends a
    verification code by email or SMS, you enter that. The password is used once
    and never saved; the plugin stores only `userId` and a `passToken`.
+   Or choose **Log in with QR code** and scan the code with the Mi Home app.
 2. **Choose cameras.** Every camera on the account is listed with its model, IP
    and online status. Switch off the ones you don't want in HomeKit (this sets
    `hide: true` for that camera).
-3. Restart Homebridge.
+3. **Features and settings** (optional), under each camera:
+   - **Motion sensor** adds a HomeKit motion sensor for that camera. The page
+     shows how many events the camera recorded in the last 7 days; if there
+     are none, switch on motion detection for it in Mi Home.
+   - **Camera settings** lists what the camera publishes as adjustable in its
+     MIoT spec. Changes apply to the camera immediately, like in Mi Home.
+4. Restart Homebridge.
 
 The other options are in the standard form under the camera list.
+
+## Motion sensor and push events
+
+With `motion` on, the plugin reads the camera's event list from the Xiaomi
+cloud every 10 seconds and reports new entries as motion. The sensor clears
+after 30 seconds without a new event.
+
+**Push events** (`pushEvents`, experimental, off by default) makes the plugin
+register with Xiaomi push the way the Mi Home app does, and subscribe to the
+events of every camera that has a motion sensor. Events then arrive as they
+happen, and the event list is only checked every 60 seconds as a fallback. If
+push cannot start, a warning is logged and the sensors keep working from the
+event list.
+
+Things to know before switching it on:
+
+- It registers this Homebridge as a device with Xiaomi push and with Google's
+  Firebase Cloud Messaging, using the Mi Home app's public app identity.
+- It needs outgoing connections to `mtalk.google.com` (TCP 5228) and to
+  Xiaomi's push servers.
+- It saves push credentials in the Homebridge storage folder
+  (`xiaomi-camera-push-<userId>.json`, readable by its owner only).
+- Whether Xiaomi sends a particular camera's motion this way is not confirmed
+  for every model. The **Push events log** on the settings page shows the
+  registration, every push message received and every camera event, so you can
+  see what your camera sends.
+
+[docs/PUSH.md](../../docs/PUSH.md) explains the whole flow with diagrams.
 
 ### Without the Homebridge UI
 
@@ -77,8 +114,9 @@ their `did`, model and IP: `npm run devices -- --region de`.
   "videoEncoder": "copy",
   "keepConnected": false,
   "idleTimeoutSeconds": 30,
+  "pushEvents": false,
   "cameras": [
-    { "did": "9876543210", "name": "Front door", "subtype": "3" }
+    { "did": "9876543210", "name": "Front door", "subtype": "3", "motion": true }
   ]
 }
 ```
@@ -91,6 +129,7 @@ their `did`, model and IP: `npm run devices -- --region de`.
 | `maxBitrate` | – | Caps the bitrate HomeKit asks for, in kbit/s. |
 | `keepConnected` | `false` | Keeps the camera connected all the time for instant snapshots and streams. This uses one camera streaming slot and LAN bandwidth continuously. |
 | `idleTimeoutSeconds` | `30` | How long to keep the connection open after the last viewer leaves. |
+| `pushEvents` | `false` | Experimental. Receives camera events through Xiaomi push for cameras with `motion` on. See [Motion sensor and push events](#motion-sensor-and-push-events). |
 | `debug` | `false` | Logs protocol steps and ffmpeg output. |
 | `cameras[].did` | – | Device ID, shown on the plugin settings page (or by `npm run devices`). |
 | `cameras[].subtype` | `hd` | Quality: `hd`, `sd`, `auto` or `0`–`5`. Some models need `3` for HD (C200, C300, AW200, AW300). |
@@ -98,7 +137,7 @@ their `did`, model and IP: `npm run devices -- --region de`.
 | `cameras[].transport` | auto | Forces CS2 `udp` or `tcp`. |
 | `cameras[].hide` | `false` | Leaves the camera out of HomeKit. |
 | `cameras[].disableAudio` / `disableTalkback` | `false` | Turns off camera audio, or only two-way audio. |
-| `cameras[].motion` | `false` | Adds a motion sensor service. Motion events are planned for a later version. |
+| `cameras[].motion` | `false` | Adds a motion sensor that reports the camera's motion events. Motion detection must be on for the camera in Mi Home. |
 
 Each camera is published as its own accessory, so it does not appear with the
 bridge. In the Home app, choose **Add Accessory → More options** and enter the
@@ -121,8 +160,10 @@ Please report other models with the **Camera support** issue template.
 
 ## Limitations
 
-- No HomeKit Secure Video (recording) yet, and the optional motion sensor never
-  triggers. Both need motion events, which are planned.
+- No HomeKit Secure Video (recording) yet.
+- The motion sensor depends on the Xiaomi cloud: it reports what the camera
+  records in its event list, up to 10 seconds late. Push events are
+  experimental.
 - Battery cameras that sleep (`.cateye.` models) are woken through the cloud
   first, which makes their streams slower to start.
 - Matter: Homebridge's Matter support has no camera device type yet, so cameras
@@ -141,3 +182,10 @@ Please report other models with the **Camera support** issue template.
   simultaneous viewers. Close other viewers, or lower `idleTimeoutSeconds`.
 - **High CPU:** H.265 to H.264 conversion is required by HomeKit. Use a hardware
   encoder or `maxBitrate`.
+- **Motion sensor never triggers:** open **Features and settings** for the
+  camera on the settings page. If it shows no events in the last 7 days, switch
+  on motion detection for the camera in Mi Home.
+- **Push events show a registration but no messages:** Xiaomi is not sending
+  that camera's events over push. The sensor still works from the event list.
+  If there is no registration entry either, check the Homebridge log for the
+  reason and that the connections listed above are not blocked.

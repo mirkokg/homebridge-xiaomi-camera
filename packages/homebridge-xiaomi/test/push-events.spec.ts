@@ -32,8 +32,8 @@ vi.mock('xiaomi-client-api', async (original) => {
 
 import { silentLogger } from 'xiaomi-client-api'
 import type { CameraPushEvent, XiaomiCloud, XiaomiDevice } from 'xiaomi-client-api'
-import { startPushEvents } from '../push-events.ts'
-import { PushLog, readPushLog } from '../push-log.ts'
+import { startPushEvents } from '../push/push-events.ts'
+import { PushLog, readPushLog } from '../push/push-log.ts'
 
 const camera: XiaomiDevice = { did: '100', name: 'Hall', model: 'isa.camera.x', mac: '', localip: '10.0.0.2', isOnline: true, region: 'de', pid: 3 }
 

@@ -17,7 +17,7 @@ import {
   type SettingValue,
   type XiaomiDevice,
 } from 'xiaomi-client-api'
-import { readPushLog } from '../push-log.ts'
+import { readPushLog } from '../push/push-log.ts'
 
 export interface CameraInfo {
   did: string

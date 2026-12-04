@@ -10,7 +10,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 import protobuf from 'protobufjs/minimal.js'
-import { rc4 } from '../util/rc4.ts'
+import { rc4 } from '../../util/rc4.ts'
 
 export { rc4 }
 

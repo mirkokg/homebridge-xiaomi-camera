@@ -6,13 +6,17 @@ over your LAN. No go2rtc, Docker or other helper server.
 - Live video in Apple Home, starting in a fraction of a second once connected
 - Camera audio and two-way talk
 - Snapshots for the Home app tiles
-- Settings page in the Homebridge UI: log in with your Mi account (captcha and
-  email or SMS verification supported) and choose which cameras to show
+- Optional motion sensor, fed by the camera's cloud event log and, as an
+  experimental option, by Xiaomi push notifications
+- Settings page in the Homebridge UI: log in with your Mi account (password
+  with captcha and email or SMS verification, or a QR code), choose which
+  cameras to show and change camera settings
 - Several Mi accounts
 
 The camera protocols are a native TypeScript port of
 [go2rtc](https://github.com/AlexxIT/go2rtc)'s Xiaomi support, tested
-byte-for-byte against go2rtc's own code.
+byte-for-byte against go2rtc's own code. Push events follow what the Mi Home
+app does.
 
 > Not affiliated with or endorsed by Xiaomi. "Xiaomi", "Mi Home" and "Mijia"
 > are trademarks of their owners.
@@ -42,6 +46,9 @@ options and troubleshooting.
 3. Video and audio go directly from the camera to Homebridge and on to your
    Apple devices. H.264 video is passed through untouched; ffmpeg converts the
    audio (and H.265 video, if your camera uses it).
+4. Motion sensors read the camera's event list from the cloud. With push
+   events switched on, the plugin also registers with Xiaomi push and receives
+   events as they happen.
 
 | Part | Status |
 |------|--------|
@@ -52,10 +59,14 @@ options and troubleshooting.
 | `miss` format over TUTK | ported, verified on a real camera |
 | `legacy` format (Aqara G2, IMILAB A1, Xiaobai, Mijia v2, Dafang, Xiaofang) | ported |
 | Two-way audio (PCMA, PCM, Opus) | ported (miss only, as in go2rtc), verified on a real camera |
+| Camera settings from the MIoT spec (read and change) | implemented, unit tested |
+| Motion from the cloud event log | implemented, unit tested |
+| Push events (FCM and MiPush registration, event subscription) | experimental: unit tested against fixed byte vectors, delivery not yet confirmed on a real camera |
 
 [docs/PROTOCOL.md](docs/PROTOCOL.md) explains the whole protocol with diagrams:
 the cloud, the key exchange, CS2, TUTK, the miss and legacy formats, and the
-path to Apple Home.
+path to Apple Home. [docs/PUSH.md](docs/PUSH.md) does the same for motion
+events and push.
 
 ## Repository layout
 
@@ -65,6 +76,7 @@ path to Apple Home.
 | [`packages/xiaomi-client-api`](packages/xiaomi-client-api) | The camera and cloud client, usable on its own, plus CLI tools |
 | [`tools/go2rtc-diff`](tools/go2rtc-diff) | Builds go2rtc's original Go code for differential tests |
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | How the protocol works, with diagrams |
+| [`docs/PUSH.md`](docs/PUSH.md) | How motion events and push work, with diagrams |
 
 ## Development
 
@@ -86,5 +98,7 @@ against go2rtc.
 MIT, see [LICENSE](LICENSE). The protocol code is derived from
 [go2rtc](https://github.com/AlexxIT/go2rtc) by Alexey Khit, and the plugin
 structure follows [homebridge-ring](https://github.com/dgreif/ring) by Dusty
-Greif; both are MIT licensed. See
+Greif; both are MIT licensed. Push events use
+[@eneris/push-receiver](https://github.com/eneris/push-receiver) for Firebase
+Cloud Messaging, as homebridge-ring does. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

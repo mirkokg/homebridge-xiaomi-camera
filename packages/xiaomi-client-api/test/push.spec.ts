@@ -16,7 +16,7 @@ vi.mock('@eneris/push-receiver', () => ({
 }))
 
 import type { XiaomiCloud } from '../cloud.ts'
-import { parsePushPayload, pushRegionName, XiaomiPush, type PushState } from '../push.ts'
+import { parsePushPayload, pushRegionName, XiaomiPush, type PushState } from '../push/xiaomi-push.ts'
 
 afterEach(() => vi.unstubAllGlobals())
 

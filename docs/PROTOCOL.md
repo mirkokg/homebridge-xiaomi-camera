@@ -5,6 +5,9 @@ and seeing video: the Xiaomi cloud, the key exchange, the two P2P transports
 (CS2 and TUTK), the `miss` and `legacy` media formats, and how the plugin turns
 it all into HomeKit SRTP.
 
+Motion events and push notifications are a separate topic, covered in
+[PUSH.md](PUSH.md).
+
 All of it is a port of [go2rtc](https://github.com/AlexxIT/go2rtc)'s Xiaomi
 support. File references point to
 [`packages/xiaomi-client-api`](../packages/xiaomi-client-api) unless they say

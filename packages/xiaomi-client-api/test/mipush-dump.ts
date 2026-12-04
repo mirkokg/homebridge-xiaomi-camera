@@ -1,6 +1,6 @@
 // Prints the encoder outputs for the fixed test inputs, to compare against the
 // real push SDK:  node test/mipush-dump.ts
-import * as m from '../mipush/codec.ts'
+import * as m from '../push/mipush/codec.ts'
 import * as f from './mipush-fixtures.ts'
 
 const hex = (b: Buffer) => b.toString('hex')

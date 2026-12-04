@@ -2,10 +2,10 @@ import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { PushReceiver } from '@eneris/push-receiver'
 import type { Types as PushTypes } from '@eneris/push-receiver/dist/client.js'
-import type { XiaomiCloud, XiaomiDevice } from './cloud.ts'
+import type { XiaomiCloud, XiaomiDevice } from '../cloud.ts'
 import { MiPushChannel } from './mipush/channel.ts'
-import type { Logger } from './types.ts'
-import { silentLogger } from './types.ts'
+import type { Logger } from '../types.ts'
+import { silentLogger } from '../types.ts'
 
 export const MI_HOME_FCM = {
   projectId: 'mihome-83ec0',

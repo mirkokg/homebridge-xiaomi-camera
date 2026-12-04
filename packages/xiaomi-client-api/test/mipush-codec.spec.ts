@@ -18,7 +18,7 @@ import {
   rc4,
   secmsgKey,
   unwrapPushFrame,
-} from '../mipush/codec.ts'
+} from '../push/mipush/codec.ts'
 import {
   APP_ID,
   BINDID,

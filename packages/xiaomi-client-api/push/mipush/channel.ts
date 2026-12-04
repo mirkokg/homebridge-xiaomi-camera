@@ -3,8 +3,8 @@
 // The wire format is in codec.ts.
 import { randomBytes } from 'node:crypto'
 import { connect as netConnect, type Socket } from 'node:net'
-import type { Logger } from '../types.ts'
-import { silentLogger } from '../types.ts'
+import type { Logger } from '../../types.ts'
+import { silentLogger } from '../../types.ts'
 import {
   bindSig,
   decodeBlob,
