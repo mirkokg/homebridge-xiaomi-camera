@@ -3,11 +3,14 @@ import { createHash, randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import type { Logger } from './types.ts'
 import { silentLogger } from './types.ts'
+import { form, httpFollow, httpOnce, HttpStatusError } from './cloud-http.ts'
+import { decodeResponse, encodeRequest, encodeValues, rc4 } from './cloud-signing.ts'
+
+export * from './cloud-signing.ts'
 
 export const APP_XIAOMI_HOME = 'xiaomiio'
 
 const ACCOUNT = 'https://account.xiaomi.com'
-const TIMEOUT_MS = 15000
 
 /** Thrown when login needs a captcha image or a verification code. */
 export class LoginError extends Error {
@@ -47,6 +50,7 @@ export interface XiaomiDevice {
   localip: string
   isOnline: boolean
   region: string
+  pid: number
   /** Parent hub DID for sub-devices, if any. */
   parentId?: string
 }
@@ -73,81 +77,25 @@ export function getBaseURL(region: string) {
   return 'https://api.io.mi.com/app'
 }
 
+const CAMERA_API = 'https://business.smartcamera.api.io.mi.com'
+
+interface RawCameraEvent {
+  createTime?: number
+  eventType?: string
+  fileId?: string
+}
+
+export interface CameraEvent {
+  time: number
+  type: string
+  id: string
+}
+
+function toCameraEvent(r: RawCameraEvent): CameraEvent {
+  return { time: Number(r.createTime) || 0, type: String(r.eventType ?? ''), id: String(r.fileId ?? r.createTime ?? '') }
+}
+
 export const REGIONS = ['cn', 'de', 'i2', 'in', 'ru', 'sg', 'tw', 'us']
-
-interface HttpResponse {
-  status: number
-  url: string
-  headers: Headers
-  cookies: Map<string, string>
-  body: Buffer
-}
-
-function parseSetCookies(headers: Headers) {
-  const cookies = new Map<string, string>()
-  for (const line of headers.getSetCookie()) {
-    const pair = line.split(';', 1)[0]
-    const i = pair.indexOf('=')
-    if (i > 0) cookies.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim())
-  }
-  return cookies
-}
-
-/** Single HTTP request without following redirects. */
-async function httpOnce(
-  method: string,
-  url: string,
-  opts: { body?: string; cookies?: string; headers?: Record<string, string> } = {},
-): Promise<HttpResponse> {
-  const headers: Record<string, string> = { ...opts.headers }
-  if (opts.body !== undefined) {
-    headers['Content-Type'] = 'application/x-www-form-urlencoded'
-  }
-  if (opts.cookies) headers.Cookie = opts.cookies
-
-  const res = await fetch(url, {
-    method,
-    headers,
-    body: opts.body,
-    redirect: 'manual',
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  })
-  return {
-    status: res.status,
-    url,
-    headers: res.headers,
-    cookies: parseSetCookies(res.headers),
-    body: Buffer.from(await res.arrayBuffer()),
-  }
-}
-
-/**
- * Follows redirects like Go's http.Client (cookies are not forwarded),
- * returning every hop so cookies and headers can be collected from all of them.
- */
-async function httpFollow(
-  method: string,
-  url: string,
-  opts: { body?: string; cookies?: string } = {},
-): Promise<HttpResponse[]> {
-  const hops: HttpResponse[] = []
-  let res = await httpOnce(method, url, opts)
-  hops.push(res)
-  for (let i = 0; i < 10 && res.status >= 300 && res.status < 400; i++) {
-    const location = res.headers.get('location')
-    if (!location) break
-    const next = new URL(location, res.url).toString()
-    // Go keeps the Cookie header only for the same domain or subdomains.
-    const keepCookies =
-      opts.cookies &&
-      new URL(next).hostname.endsWith(new URL(url).hostname)
-        ? opts.cookies
-        : undefined
-    res = await httpOnce('GET', next, { cookies: keepCookies })
-    hops.push(res)
-  }
-  return hops
-}
 
 function readLoginResponse<T>(body: Buffer): { raw: string; value: T } {
   const text = body.toString()
@@ -157,10 +105,6 @@ function readLoginResponse<T>(body: Buffer): { raw: string; value: T } {
   return { raw, value: JSON.parse(raw) as T }
 }
 
-function form(values: Record<string, string>) {
-  return new URLSearchParams(values).toString()
-}
-
 function randString(n: number) {
   const chars =
     '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
@@ -168,92 +112,6 @@ function randString(n: number) {
   let s = ''
   for (let i = 0; i < n; i++) s += chars[bytes[i] % chars.length]
   return s
-}
-
-/** RC4 that drops the first 1024 keystream bytes (Xiaomi "rc4_hash" scheme). */
-export function rc4(key: Buffer, data: Buffer): Buffer {
-  const s = new Uint8Array(256)
-  for (let i = 0; i < 256; i++) s[i] = i
-  for (let i = 0, j = 0; i < 256; i++) {
-    j = (j + s[i] + key[i % key.length]) & 0xff
-    const t = s[i]
-    s[i] = s[j]
-    s[j] = t
-  }
-  let i = 0
-  let j = 0
-  const next = () => {
-    i = (i + 1) & 0xff
-    j = (j + s[i]) & 0xff
-    const t = s[i]
-    s[i] = s[j]
-    s[j] = t
-    return s[(s[i] + s[j]) & 0xff]
-  }
-  for (let k = 0; k < 1024; k++) next()
-  const out = Buffer.alloc(data.length)
-  for (let k = 0; k < data.length; k++) out[k] = data[k] ^ next()
-  return out
-}
-
-export function genNonce(now = Date.now()): Buffer {
-  const nonce = Buffer.alloc(12)
-  randomBytes(8).copy(nonce)
-  nonce.writeUInt32BE(Math.floor(now / 60000) >>> 0, 8)
-  return nonce
-}
-
-export function genSignedNonce(ssecurity: Buffer, nonce: Buffer): Buffer {
-  return createHash('sha256').update(ssecurity).update(nonce).digest()
-}
-
-export function genSignature64(
-  method: string,
-  path: string,
-  values: { data: string; rc4_hash__?: string },
-  signedNonce: Buffer,
-) {
-  let s = `${method}&${path}&data=${values.data}`
-  if (values.rc4_hash__ !== undefined) s += `&rc4_hash__=${values.rc4_hash__}`
-  s += '&' + signedNonce.toString('base64')
-  return createHash('sha1').update(s).digest('base64')
-}
-
-/** Builds the encrypted form body for an API request (exported for tests). */
-export function encodeRequest(
-  apiURL: string,
-  params: string,
-  ssecurity: Buffer,
-  nonce = genNonce(),
-) {
-  const signedNonce = genSignedNonce(ssecurity, nonce)
-  const values: { data: string; rc4_hash__?: string } = { data: params }
-  values.rc4_hash__ = genSignature64('POST', apiURL, values, signedNonce)
-  values.data = rc4(signedNonce, Buffer.from(values.data)).toString('base64')
-  values.rc4_hash__ = rc4(signedNonce, Buffer.from(values.rc4_hash__)).toString(
-    'base64',
-  )
-  const signature = genSignature64('POST', apiURL, values, signedNonce)
-  return {
-    signedNonce,
-    body: form({
-      data: values.data,
-      rc4_hash__: values.rc4_hash__,
-      signature,
-      _nonce: nonce.toString('base64'),
-    }),
-  }
-}
-
-export function decodeResponse(body: string, signedNonce: Buffer) {
-  const plain = rc4(signedNonce, Buffer.from(body.trim(), 'base64'))
-  const res = JSON.parse(plain.toString()) as {
-    code: number
-    message?: string
-    result?: unknown
-  }
-  if (res.code !== 0) throw new Error(`xiaomi: ${res.message ?? res.code}`)
-  return res.result
 }
 
 interface CloudEvents {
@@ -548,13 +406,7 @@ export class XiaomiCloud extends EventEmitter<CloudEvents> {
       body,
       cookies: this.cookies,
     })
-    if (res.status !== 200) {
-      const err = new Error(`xiaomi: HTTP ${res.status}`) as Error & {
-        status?: number
-      }
-      err.status = res.status
-      throw err
-    }
+    if (res.status !== 200) throw new HttpStatusError(`xiaomi: HTTP ${res.status}`, res.status)
     return decodeResponse(res.body.toString(), signedNonce)
   }
 
@@ -568,14 +420,62 @@ export class XiaomiCloud extends EventEmitter<CloudEvents> {
     params: object | string,
   ): Promise<any> {
     const data = typeof params === 'string' ? params : JSON.stringify(params)
+    return this.withRelogin(() => this.rawRequest(region, apiURL, data))
+  }
+
+  /** Runs an API call, and once more after a re-login if the service token has expired. */
+  private async withRelogin<T>(run: () => Promise<T>): Promise<T> {
     try {
-      return await this.rawRequest(region, apiURL, data)
-    } catch (e: any) {
-      if (e?.status !== 401 && e?.status !== 403) throw e
+      return await run()
+    } catch (e) {
+      if (!(e instanceof HttpStatusError) || (e.status !== 401 && e.status !== 403)) throw e
       this.log.debug(`xiaomi: service token expired (${e.status}), re-login`)
       await this.relogin()
-      return this.rawRequest(region, apiURL, data)
+      return run()
     }
+  }
+
+  async getCameraEvents(
+    region: string,
+    did: string,
+    model: string,
+    beginMs: number,
+    endMs: number,
+    limit = 50,
+  ): Promise<CameraEvent[]> {
+    const params = JSON.stringify({
+      did,
+      model,
+      doorBell: false,
+      eventType: 'Default',
+      needMerge: true,
+      sortType: 'DESC',
+      region: region.toUpperCase(),
+      language: 'en',
+      beginTime: Math.floor(beginMs),
+      endTime: Math.floor(endMs),
+      limit,
+    })
+    return this.withRelogin(async () => {
+      const path = '/common/app/get/eventlist'
+      const { signedNonce, values } = encodeValues('GET', path, params, this.ssecurity)
+      const query = form({ ...values, ssecurity: this.ssecurity.toString('base64') })
+      const serviceToken = /serviceToken=([^;]*)/.exec(this.cookies)?.[1] ?? ''
+      const res = await httpOnce('GET', `${CAMERA_API}${path}?${query}`, {
+        cookies: `userId=${this._userId}; serviceToken=${serviceToken}; yetAnotherServiceToken=${serviceToken}`,
+        headers: { 'MIOT-ENCRYPT-ALGORITHM': 'ENCRYPT-RC4' },
+      })
+      if (res.status !== 200) throw new HttpStatusError(`xiaomi: camera events HTTP ${res.status}`, res.status)
+      const text = res.body.toString().trim()
+      let json: { code?: number; description?: string; data?: { thirdPartPlayUnits?: RawCameraEvent[] } }
+      try {
+        json = JSON.parse(text)
+      } catch {
+        json = JSON.parse(rc4(signedNonce, Buffer.from(text, 'base64')).toString())
+      }
+      if (json.code !== 0) throw new Error(`xiaomi: camera events: ${json.description ?? json.code}`)
+      return (json.data?.thirdPartPlayUnits ?? []).map(toCameraEvent)
+    })
   }
 
   private relogin() {
@@ -589,20 +489,31 @@ export class XiaomiCloud extends EventEmitter<CloudEvents> {
   }
 
   async getDevices(region: string): Promise<XiaomiDevice[]> {
-    const res = (await this.request(region, '/v2/home/device_list_page', {})) as {
-      list?: {
-        did: string
-        name: string
-        model: string
-        mac?: string
-        localip?: string
-        isOnline?: boolean
-        parent_id?: string
-      }[]
+    type Raw = {
+      did: string
+      name: string
+      model: string
+      mac?: string
+      localip?: string
+      isOnline?: boolean
+      pid?: number
+      parent_id?: string
+    }
+    const all = new Map<string, Raw>()
+    let start = ''
+    for (let page = 0; page < 100; page++) {
+      const res = (await this.request(region, '/v2/home/device_list_page', {
+        start_did: start,
+        limit: 200,
+      })) as { list?: Raw[]; has_more?: boolean; next_start_did?: string }
+      for (const d of res.list ?? []) if (d?.did) all.set(d.did, d)
+      const next = res.next_start_did ?? ''
+      if (!res.has_more || !next || next === start) break
+      start = next
     }
     // Never log the raw list: it contains each device's local control token.
-    this.log.debug(`xiaomi: ${res.list?.length ?? 0} devices in region ${region}`)
-    return (res.list ?? []).map((d) => ({
+    this.log.debug(`xiaomi: ${all.size} devices in region ${region}`)
+    return [...all.values()].map((d) => ({
       did: d.did,
       name: d.name,
       model: d.model,
@@ -610,7 +521,33 @@ export class XiaomiCloud extends EventEmitter<CloudEvents> {
       localip: d.localip ?? '',
       isOnline: d.isOnline ?? true,
       region,
+      pid: typeof d.pid === 'number' ? d.pid : 0,
       parentId: d.parent_id || undefined,
     }))
+  }
+
+  async startQrLogin(): Promise<{ image: Buffer; timeoutSeconds: number; wait: () => Promise<void> }> {
+    const res = await httpOnce(
+      'GET',
+      `${ACCOUNT}/longPolling/loginUrl?_json=true&_qrsize=240&sid=${this.sid}` +
+        `&callback=${encodeURIComponent('https://sts.api.io.mi.com/sts')}`,
+    )
+    const { raw, value } = readLoginResponse<{ qr?: string; lp?: string; timeout?: number }>(res.body)
+    const qrUrl = value.qr && new URL(value.qr)
+    const lpUrl = value.lp && new URL(value.lp)
+    const xiaomiHost = (u: URL) => u.protocol === 'https:' && /(^|\.)xiaomi\.com$/.test(u.hostname)
+    if (!qrUrl || !lpUrl || !xiaomiHost(qrUrl) || !xiaomiHost(lpUrl)) throw new Error(`xiaomi: ${raw}`)
+
+    const img = await httpOnce('GET', qrUrl.toString())
+    if (img.status !== 200 || !img.body.length) throw new Error(`xiaomi: QR image HTTP ${img.status}`)
+    const timeoutSeconds = value.timeout || 300
+
+    const wait = async () => {
+      const lp = await httpOnce('GET', lpUrl.toString(), {}, (timeoutSeconds + 10) * 1000)
+      const { raw: lpRaw, value: account } = readLoginResponse<{ userId?: number | string; passToken?: string }>(lp.body)
+      if (!account.userId || !account.passToken) throw new Error(`xiaomi: QR login not confirmed: ${lpRaw}`)
+      await this.loginWithToken(String(account.userId), account.passToken)
+    }
+    return { image: img.body, timeoutSeconds, wait }
   }
 }

@@ -50,6 +50,7 @@
       "maxBitrate": { "title": "Max video bitrate (kbit/s)", "type": "integer", "minimum": 100, "description": "Optional cap on top of what HomeKit requests." },
       "keepConnected": { "title": "Keep cameras connected", "type": "boolean", "default": false, "description": "Keep a permanent connection for instant snapshots and streams. Uses a camera streaming slot and LAN bandwidth all the time." },
       "idleTimeoutSeconds": { "title": "Idle timeout (seconds)", "type": "integer", "default": 30, "minimum": 0, "description": "Close the camera connection this long after the last viewer leaves." },
+      "pushEvents": { "title": "Push events (experimental)", "type": "boolean", "default": false, "description": "Receive camera events through Xiaomi push notifications, like the Mi Home app, for faster motion sensors. Registers this Homebridge as a device with Xiaomi push. When off, or if push fails, motion sensors read the cloud event log every 10 seconds." },
       "debug": { "title": "Debug logging", "type": "boolean", "default": false },
       "cameras": {
         "title": "Camera overrides",
@@ -73,7 +74,7 @@
             },
             "disableAudio": { "title": "Disable audio", "type": "boolean", "default": false },
             "disableTalkback": { "title": "Disable two-way audio", "type": "boolean", "default": false },
-            "motion": { "title": "Add motion sensor", "type": "boolean", "default": false }
+            "motion": { "title": "Motion sensor", "description": "Reports the camera's motion events (from the Xiaomi cloud event log) as a HomeKit motion sensor. Motion detection must be on in Mi Home.", "type": "boolean", "default": false }
           }
         }
       }

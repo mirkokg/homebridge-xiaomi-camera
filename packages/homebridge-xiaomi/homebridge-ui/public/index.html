@@ -14,8 +14,16 @@
         <small class="form-text text-muted">Used once to log in; only a token is saved.</small>
       </div>
       <button type="submit" class="btn btn-primary">Log in</button>
+      <button type="button" id="xc-qr-start" class="btn btn-outline-primary ml-2 ms-2">Log in with QR code</button>
       <button type="button" id="xc-login-cancel" class="btn btn-link">Cancel</button>
     </form>
+
+    <div id="xc-qr" style="display: none">
+      <p>Open the <strong>Mi Home</strong> app, tap <strong>+</strong> and then <strong>Scan</strong>, and scan this code. Then confirm the login in the app.</p>
+      <img id="xc-qr-img" alt="QR code" class="mb-2" style="background: #fff; border-radius: 4px; padding: 8px" />
+      <p id="xc-qr-status" class="text-muted small"></p>
+      <button type="button" id="xc-qr-cancel" class="btn btn-link p-0">Use password instead</button>
+    </div>
 
     <form id="xc-captcha-form" style="display: none">
       <p>Xiaomi wants a captcha. Type the characters in the image.</p>
@@ -32,6 +40,15 @@
   </div>
 
   <div id="xc-cameras" class="mb-3"></div>
+
+  <div id="xc-push" class="card card-body mb-3" style="display: none">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+      <h5 class="primary-text mb-0">Push events log</h5>
+      <button type="button" id="xc-push-refresh" class="btn btn-outline-primary btn-sm">Refresh</button>
+    </div>
+    <p id="xc-push-status" class="small text-muted mb-2"></p>
+    <div id="xc-push-log" class="small" style="max-height: 20rem; overflow-y: auto; font-family: monospace"></div>
+  </div>
 </div>
 
 <script type="module">
@@ -41,6 +58,14 @@
     const e = Object.assign(document.createElement(tag), props)
     for (const c of children) e.append(c)
     return e
+  }
+
+  /** A labelled on/off switch; onChange gets the new state and the input. */
+  function switchRow(id, checked, labelContent, onChange, extraClass = '') {
+    const input = el('input', { type: 'checkbox', className: 'custom-control-input form-check-input', id, checked })
+    input.onchange = () => onChange(input.checked, input)
+    const label = el('label', { className: 'custom-control-label form-check-label', htmlFor: id }, ...labelContent)
+    return el('div', { className: `custom-control custom-switch form-check form-switch ${extraClass}`.trim() }, input, label)
   }
 
   let config
@@ -95,7 +120,7 @@
   // ---- login --------------------------------------------------------------
 
   function showForm(id) {
-    for (const f of ['xc-login-form', 'xc-captcha-form', 'xc-verify-form']) $(f).style.display = f === id ? '' : 'none'
+    for (const f of ['xc-login-form', 'xc-captcha-form', 'xc-verify-form', 'xc-qr']) $(f).style.display = f === id ? '' : 'none'
   }
 
   function showLogin() {
@@ -161,21 +186,130 @@
   }
   $('xc-login-cancel').onclick = () => hideLogin()
 
+  // QR login: the long poll returns once the code is scanned and confirmed.
+  let qrRun = 0
+  $('xc-qr-start').onclick = async () => {
+    const run = ++qrRun
+    homebridge.showSpinner()
+    let qr
+    try {
+      qr = await homebridge.request('/qr/start')
+    } catch (e) {
+      homebridge.toast.error(e.message || String(e), 'Xiaomi login failed')
+      return
+    } finally {
+      homebridge.hideSpinner()
+    }
+    $('xc-qr-img').src = `data:image/png;base64,${qr.image}`
+    $('xc-qr-status').textContent = `Waiting for the scan. The code is valid for ${Math.round(qr.timeoutSeconds / 60)} minutes.`
+    showForm('xc-qr')
+    try {
+      const res = await homebridge.request('/qr/wait')
+      if (run !== qrRun) return
+      if (res.account) await onLoggedIn(res.account, res.cameras)
+    } catch (e) {
+      if (run !== qrRun) return
+      homebridge.toast.error(e.message || String(e), 'QR login failed')
+      showForm('xc-login-form')
+    }
+  }
+  $('xc-qr-cancel').onclick = () => {
+    qrRun++
+    showForm('xc-login-form')
+  }
+
   // ---- cameras ------------------------------------------------------------
 
   const override = (did) => config.cameras.find((c) => String(c.did) === String(did))
 
-  async function setExposed(did, exposed) {
+  /** Sets (value !== undefined) or clears one per-camera option. */
+  function setOverride(did, key, value) {
     let o = override(did)
     if (!o) {
       o = { did }
       config.cameras.push(o)
     }
-    if (exposed) delete o.hide
-    else o.hide = true
+    if (value === undefined) delete o[key]
+    else o[key] = value
     // Drop entries that no longer override anything.
     config.cameras = config.cameras.filter((c) => Object.keys(c).some((k) => k !== 'did'))
+  }
+
+  async function setExposed(did, exposed) {
+    setOverride(did, 'hide', exposed ? undefined : true)
     await save(exposed ? 'Camera will be shown in HomeKit' : 'Camera will be hidden from HomeKit')
+  }
+
+  // ---- features -----------------------------------------------------------
+
+  function settingControl(account, cam, s) {
+    const send = async (value, input) => {
+      input.disabled = true
+      try {
+        await homebridge.request('/setting', { account, did: cam.did, model: cam.model, key: s.key, value })
+        s.value = value
+        homebridge.toast.success(`${s.name} changed`, cam.name)
+      } catch (e) {
+        homebridge.toast.error(e.message || String(e), cam.name)
+        if (s.kind === 'bool') input.checked = s.value
+        else input.value = String(s.value)
+      } finally {
+        input.disabled = false
+      }
+    }
+    const id = `xc-set-${cam.did}-${s.key.replace(/[^a-z0-9]/gi, '-')}`
+    const labelContent = [s.name]
+    if (s.service && s.service !== 'Camera Control') labelContent.push(el('span', { className: 'text-muted', textContent: ` (${s.service})` }))
+    if (s.kind === 'bool') return switchRow(id, s.value === true, labelContent, send, 'mb-1')
+    const label = el('label', { htmlFor: id }, ...labelContent)
+    let input
+    if (s.kind === 'enum') {
+      input = el('select', { className: 'form-control form-select form-control-sm', id })
+      for (const o of s.options) input.append(el('option', { value: String(o.value), textContent: o.label }))
+    } else {
+      input = el('input', { type: 'number', className: 'form-control form-control-sm', id, min: s.min, max: s.max, step: s.step || 1 })
+    }
+    input.value = String(s.value)
+    input.onchange = () => send(Number(input.value), input)
+    if (s.unit) label.append(el('span', { className: 'text-muted', textContent: ` (${s.unit})` }))
+    return el('div', { className: 'form-group mb-2', style: 'max-width: 22rem' }, label, input)
+  }
+
+  async function showFeatures(account, cam, box) {
+    box.replaceChildren(el('div', { className: 'text-muted small', textContent: 'Detecting what this camera supports…' }))
+    let f
+    try {
+      f = await homebridge.request('/features', { account, did: cam.did, model: cam.model })
+    } catch (e) {
+      box.replaceChildren(el('div', { className: 'text-danger small', textContent: e.message || String(e) }))
+      return
+    }
+    box.replaceChildren()
+
+    // Motion sensor in HomeKit, fed by the camera's event log.
+    const motion = switchRow(`xc-motion-${cam.did}`, override(cam.did)?.motion === true, ['Motion sensor'], async (on) => {
+      setOverride(cam.did, 'motion', on ? true : undefined)
+      await save(on ? 'Motion sensor enabled' : 'Motion sensor disabled')
+    })
+    const motionText = f.events.error
+      ? `Event log not available: ${f.events.error}`
+      : f.events.count
+        ? `${f.events.count} event(s) recorded in the last 7 days.`
+        : 'No events recorded in the last 7 days. Switch on motion detection for this camera in Mi Home.'
+    box.append(
+      el('h6', { className: 'mt-2', textContent: 'HomeKit' }),
+      motion,
+      el('div', { className: 'small text-muted mb-2', textContent: `Uses the camera's motion events from the Xiaomi cloud. ${motionText}` }),
+    )
+
+    box.append(el('h6', { className: 'mt-3', textContent: 'Camera settings' }))
+    if (f.settingsError) box.append(el('div', { className: 'small text-danger', textContent: f.settingsError }))
+    if (!f.settings.length) {
+      box.append(el('div', { className: 'small text-muted', textContent: 'This camera publishes no adjustable settings in its MIoT spec.' }))
+      return
+    }
+    box.append(el('div', { className: 'small text-muted mb-2', textContent: 'Changes apply to the camera immediately, like in Mi Home.' }))
+    for (const s of f.settings) box.append(settingControl(account, cam, s))
   }
 
   function renderCameras(lists) {
@@ -195,24 +329,30 @@
       }
       const list = el('ul', { className: 'list-group mb-2' })
       for (const cam of cameras) {
-        const id = `xc-cam-${cam.did}`
-        const toggle = el('input', { type: 'checkbox', className: 'custom-control-input form-check-input', id })
-        toggle.checked = !override(cam.did)?.hide
-        toggle.onchange = () => setExposed(cam.did, toggle.checked)
-        const label = el('label', { className: 'custom-control-label form-check-label', htmlFor: id })
-        label.append(
+        const labelContent = [
           el('strong', { textContent: override(cam.did)?.name || cam.name || cam.model }),
           el('span', {
             className: `badge ml-2 ms-2 ${cam.isOnline ? 'badge-success bg-success' : 'badge-secondary bg-secondary'}`,
             textContent: cam.isOnline ? 'online' : 'offline',
           }),
           el('div', { className: 'small text-muted', textContent: `${cam.model} · ${cam.localip || 'no LAN IP'} · did ${cam.did}` }),
-        )
+        ]
+        const exposed = switchRow(`xc-cam-${cam.did}`, !override(cam.did)?.hide, labelContent, (on) => setExposed(cam.did, on))
+        const features = el('div', { style: 'display: none', className: 'mt-2 pl-4 ps-4' })
+        const more = el('button', { className: 'btn btn-link btn-sm p-0 mt-1', textContent: 'Features and settings ▸' })
+        more.onclick = () => {
+          const open = features.style.display === 'none'
+          features.style.display = open ? '' : 'none'
+          more.textContent = open ? 'Features and settings ▾' : 'Features and settings ▸'
+          if (open) showFeatures(account, cam, features)
+        }
         list.append(
           el(
             'li',
             { className: 'list-group-item' },
-            el('div', { className: 'custom-control custom-switch form-check form-switch' }, toggle, label),
+            exposed,
+            more,
+            features,
           ),
         )
       }
@@ -244,6 +384,43 @@
 
   // ---- start --------------------------------------------------------------
 
+  // ---- push events log ----------------------------------------------------
+
+  const PUSH_KIND_CLASS = { registration: 'text-primary', event: 'text-success', error: 'text-danger', message: 'text-muted' }
+
+  async function renderPushLog() {
+    $('xc-push').style.display = ''
+    const status = $('xc-push-status')
+    const box = $('xc-push-log')
+    let entries
+    try {
+      ;({ entries } = await homebridge.request('/push/log'))
+    } catch (e) {
+      status.textContent = e.message || String(e)
+      return
+    }
+    status.textContent = config.pushEvents
+      ? 'Registration, received push messages and camera events, newest first. Homebridge must be restarted after switching push events on.'
+      : 'Push events are switched off. Enable "Push events" in the settings below and restart Homebridge.'
+    box.replaceChildren()
+    if (!entries.length) {
+      box.append(el('div', { className: 'text-muted', textContent: 'Nothing logged yet.' }))
+      return
+    }
+    for (const entry of entries) {
+      box.append(
+        el(
+          'div',
+          { className: 'mb-1' },
+          el('span', { className: 'text-muted', textContent: `${new Date(entry.time).toLocaleString()} ` }),
+          el('span', { className: PUSH_KIND_CLASS[entry.kind] || '', textContent: `[${entry.kind}] ` }),
+          entry.text,
+        ),
+      )
+    }
+  }
+  $('xc-push-refresh').onclick = () => renderPushLog()
+
   async function render() {
     await loadConfig()
     renderAccounts()
@@ -256,6 +433,7 @@
     homebridge.showSchemaForm()
     try {
       await loadCameras()
+      await renderPushLog()
     } finally {
       homebridge.hideSpinner()
     }

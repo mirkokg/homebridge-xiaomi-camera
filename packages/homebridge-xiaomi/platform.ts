@@ -1,12 +1,14 @@
 import type { API, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig } from 'homebridge'
 import { defaultFfmpegPath } from '@homebridge/camera-utils'
 import { isCameraModel, XiaomiCloud } from 'xiaomi-client-api'
-import type { XiaomiDevice } from 'xiaomi-client-api'
+import type { XiaomiDevice, XiaomiPush } from 'xiaomi-client-api'
 import { CameraAccessory } from './camera-accessory.ts'
 import type { AccountConfig, XiaomiPlatformConfig } from './config.ts'
 import { normalizeConfig, resolveCameraConfig, updateHomebridgeConfig } from './config.ts'
 import { hap } from './hap.ts'
 import { toLogger } from './log.ts'
+import { startPushEvents } from './push-events.ts'
+import { PushLog } from './push-log.ts'
 
 export const platformName = 'XiaomiCamera'
 export const pluginName = 'homebridge-xiaomi-camera'
@@ -19,6 +21,8 @@ export class XiaomiCameraPlatform implements DynamicPlatformPlugin {
   private config: ReturnType<typeof normalizeConfig>
   private log: Logging
   private api: API
+  private pushes: XiaomiPush[] = []
+  private pushLog?: PushLog
   private stopped = false
 
   constructor(log: Logging, config: PlatformConfig & XiaomiPlatformConfig, api: API) {
@@ -39,6 +43,7 @@ export class XiaomiCameraPlatform implements DynamicPlatformPlugin {
     api.on('shutdown', () => {
       this.stopped = true
       for (const c of this.cameras.values()) c.shutdown()
+      for (const p of this.pushes) p.stop()
     })
   }
 
@@ -62,6 +67,7 @@ export class XiaomiCameraPlatform implements DynamicPlatformPlugin {
         }
         const devices = await cloud.getDevices(region)
         this.publishCameras(cloud, devices, region)
+        if (this.config.pushEvents) await this.startPush(account, cloud, devices, region)
         return
       } catch (e) {
         this.log.error(
@@ -71,6 +77,40 @@ export class XiaomiCameraPlatform implements DynamicPlatformPlugin {
         await new Promise((r) => setTimeout(r, retryMs))
         retryMs = Math.min(retryMs * 2, maxRetryMs)
       }
+    }
+  }
+
+  /**
+   * Push is optional and best effort: if it cannot start, the motion sensors
+   * keep working from the event log.
+   */
+  private async startPush(account: AccountConfig, cloud: XiaomiCloud, devices: XiaomiDevice[], region: string) {
+    const withSensor = devices.filter((d) => this.cameras.get(d.did)?.hasMotionSensor)
+    if (!withSensor.length) {
+      this.log.info(`Push events: no camera of account ${account.userId} has a motion sensor; not connecting`)
+      return
+    }
+    const storagePath = this.api.user.storagePath()
+    this.pushLog ??= new PushLog(storagePath)
+    try {
+      const push = await startPushEvents({
+        userId: account.userId,
+        region,
+        cloud,
+        devices: withSensor,
+        storagePath,
+        log: toLogger(this.log, this.config.debug, 'push'),
+        pushLog: this.pushLog,
+        // Properties also arrive here; only events count as motion.
+        onEvent: (event) => {
+          if (event.type.startsWith('event.')) this.cameras.get(event.did)?.notifyMotion(event.type, 'push')
+        },
+      })
+      if (this.stopped) push.stop()
+      else this.pushes.push(push)
+      this.log.info(`Push events: listening for ${withSensor.length} camera(s) of account ${account.userId}`)
+    } catch (e) {
+      this.log.warn(`Push events could not start for account ${account.userId}: ${(e as Error)?.message ?? e}. Using the event log instead.`)
     }
   }
 

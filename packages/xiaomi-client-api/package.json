@@ -21,6 +21,8 @@
     "probe": "node cli/probe-cli.ts"
   },
   "dependencies": {
+    "@eneris/push-receiver": "^4.4.0",
+    "protobufjs": "^7.6.6",
     "tweetnacl": "^1.0.3"
   },
   "engines": {

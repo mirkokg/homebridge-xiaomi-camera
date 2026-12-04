@@ -34,6 +34,8 @@ export interface XiaomiPlatformConfig {
   maxBitrate?: number
   keepConnected?: boolean
   idleTimeoutSeconds?: number
+  /** Receive camera events over Xiaomi push instead of only polling the event log. */
+  pushEvents?: boolean
   debug?: boolean
   cameras?: CameraOverride[]
 }
@@ -54,6 +56,7 @@ export interface ResolvedCameraConfig {
   maxBitrate?: number
   keepConnected: boolean
   idleTimeoutSeconds: number
+  pushEvents: boolean
   debug: boolean
 }
 
@@ -63,7 +66,7 @@ export function normalizeConfig(
 ): Required<
   Pick<
     XiaomiPlatformConfig,
-    'accounts' | 'cameras' | 'ffmpegPath' | 'videoEncoder' | 'keepConnected' | 'idleTimeoutSeconds' | 'debug'
+    'accounts' | 'cameras' | 'ffmpegPath' | 'videoEncoder' | 'keepConnected' | 'idleTimeoutSeconds' | 'pushEvents' | 'debug'
   >
 > &
   XiaomiPlatformConfig {
@@ -79,6 +82,7 @@ export function normalizeConfig(
     videoEncoder: config.videoEncoder || 'copy',
     keepConnected: config.keepConnected ?? false,
     idleTimeoutSeconds: config.idleTimeoutSeconds ?? 30,
+    pushEvents: config.pushEvents ?? false,
     debug: config.debug ?? false,
   }
 }
@@ -103,6 +107,7 @@ export function resolveCameraConfig(
     maxBitrate: config.maxBitrate,
     keepConnected: config.keepConnected,
     idleTimeoutSeconds: Math.max(0, config.idleTimeoutSeconds),
+    pushEvents: config.pushEvents,
     debug: config.debug,
   }
 }

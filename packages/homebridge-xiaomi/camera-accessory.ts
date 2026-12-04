@@ -4,6 +4,7 @@ import type { Logger, XiaomiCloud, XiaomiDevice } from 'xiaomi-client-api'
 import { CameraSource } from './camera-source.ts'
 import type { ResolvedCameraConfig } from './config.ts'
 import { hap } from './hap.ts'
+import { MotionHold, MotionPoller } from './motion.ts'
 import { SessionManager } from './session-manager.ts'
 import { SnapshotService } from './snapshot.ts'
 
@@ -13,6 +14,10 @@ export class CameraAccessory {
   readonly manager: SessionManager
   readonly source: CameraSource
   private device: XiaomiDevice
+  private name: string
+  private log: Logger
+  private motion?: MotionPoller
+  private motionHold?: MotionHold
 
   constructor(opts: {
     accessory: PlatformAccessory
@@ -23,7 +28,8 @@ export class CameraAccessory {
   }) {
     const { accessory, device, cloud, cfg, log } = opts
     this.device = device
-    const name = accessory.displayName
+    this.log = log
+    const name = (this.name = accessory.displayName)
 
     this.manager = new SessionManager({
       name,
@@ -65,11 +71,20 @@ export class CameraAccessory {
       .setCharacteristic(hap.Characteristic.FirmwareRevision, pluginVersion)
 
     if (cfg.motion) {
-      // Placeholder so the sensor can be placed in rooms and automations now;
-      // motion events from the camera are added in a later version.
-      const motion =
+      const sensor =
         accessory.getService(hap.Service.MotionSensor) ?? accessory.addService(hap.Service.MotionSensor, `${name} Motion`)
-      motion.getCharacteristic(hap.Characteristic.MotionDetected).updateValue(false)
+      const detected = sensor.getCharacteristic(hap.Characteristic.MotionDetected)
+      detected.updateValue(false)
+      this.motionHold = new MotionHold((on) => detected.updateValue(on))
+      // With push events on, the event log is only a slow fallback.
+      this.motion = new MotionPoller({
+        name,
+        log,
+        intervalMs: cfg.pushEvents ? 60000 : 10000,
+        fetch: (begin, end) => cloud.getCameraEvents(device.region, device.did, device.model, begin, end),
+        onEvent: (event) => this.notifyMotion(event.type || 'event', 'event log'),
+      })
+      this.motion.start()
     }
 
     this.manager.start()
@@ -80,7 +95,21 @@ export class CameraAccessory {
     this.device = device
   }
 
+  /** True when this camera has a motion sensor in HomeKit. */
+  get hasMotionSensor() {
+    return this.motionHold !== undefined
+  }
+
+  /** Reports motion on the sensor; it clears by itself after a quiet period. */
+  notifyMotion(type: string, source: string) {
+    if (!this.motionHold) return
+    this.log.info(`${this.name}: motion (${type}, from ${source})`)
+    this.motionHold.trigger()
+  }
+
   shutdown() {
+    this.motion?.stop()
+    this.motionHold?.stop()
     this.source.shutdown()
     this.manager.stop()
   }

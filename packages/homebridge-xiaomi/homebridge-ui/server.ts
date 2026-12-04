@@ -4,7 +4,20 @@
 // The password only lives in memory for the duration of a login; the page
 // stores userId + passToken in config.json, like `npm run auth` does.
 import { HomebridgePluginUiServer, RequestError } from '@homebridge/plugin-ui-utils'
-import { isCameraModel, LoginError, REGIONS, XiaomiCloud, type XiaomiDevice } from 'xiaomi-client-api'
+import {
+  detectSettings,
+  isCameraModel,
+  LoginError,
+  REGIONS,
+  XiaomiCloud,
+  fetchSpec,
+  settingsFromSpec,
+  writeSetting,
+  type CameraSetting,
+  type SettingValue,
+  type XiaomiDevice,
+} from 'xiaomi-client-api'
+import { readPushLog } from '../push-log.ts'
 
 export interface CameraInfo {
   did: string
@@ -46,8 +59,23 @@ async function scanRegions(cloud: XiaomiCloud) {
   return { region, cameras }
 }
 
+interface Account {
+  userId: string
+  passToken: string
+  region?: string
+}
+
+/** A camera setting as the page sees it: no MIoT ids, plus the current value. */
+export type FeatureSetting = Omit<CameraSetting, 'siid' | 'piid'> & { value: boolean | number }
+
+const toFeature = ({ setting: { siid, piid, ...shown }, value }: SettingValue): FeatureSetting => ({ ...shown, value: value! })
+
+const EVENT_WINDOW_MS = 7 * 24 * 3600 * 1000
+
 class XiaomiUiServer extends HomebridgePluginUiServer {
   private cloud?: XiaomiCloud
+  private qrWait?: () => Promise<void>
+  private clients = new Map<string, Promise<XiaomiCloud>>()
 
   constructor() {
     super()
@@ -55,6 +83,11 @@ class XiaomiUiServer extends HomebridgePluginUiServer {
     this.onRequest('/captcha', this.captcha)
     this.onRequest('/verify', this.verify)
     this.onRequest('/cameras', this.cameras)
+    this.onRequest('/qr/start', this.qrStart)
+    this.onRequest('/qr/wait', this.qrPoll)
+    this.onRequest('/features', this.features)
+    this.onRequest('/setting', this.setting)
+    this.onRequest('/push/log', this.pushLog)
     this.ready()
   }
 
@@ -86,10 +119,73 @@ class XiaomiUiServer extends HomebridgePluginUiServer {
 
   verify = async ({ code }: { code: string }) => this.step((c) => c.loginWithVerify(String(code).trim()))
 
+  qrStart = async () => {
+    const cloud = new XiaomiCloud()
+    try {
+      const { image, timeoutSeconds, wait } = await cloud.startQrLogin()
+      this.cloud = cloud
+      this.qrWait = wait
+      return { image: image.toString('base64'), timeoutSeconds }
+    } catch (e) {
+      throw new RequestError(`Could not get a QR code: ${message(e)}`, {})
+    }
+  }
+
+  qrPoll = async () => {
+    const wait = this.qrWait
+    this.qrWait = undefined
+    if (!wait) throw new RequestError('QR login expired, please start again', {})
+    return this.step(() => wait())
+  }
+
+  private client(account: Account) {
+    const key = `${account.userId}:${account.passToken}`
+    let c = this.clients.get(key)
+    if (!c) {
+      c = XiaomiCloud.fromToken(String(account.userId), String(account.passToken))
+      c.catch(() => this.clients.delete(key))
+      this.clients.set(key, c)
+    }
+    return c
+  }
+
+  features = async ({ account, did, model }: { account: Account; did: string; model: string }) => {
+    try {
+      const cloud = await this.client(account)
+      const region = account.region || 'cn'
+      const [settings, events] = await Promise.allSettled([
+        detectSettings(cloud, region, String(did), String(model)),
+        cloud.getCameraEvents(region, String(did), String(model), Date.now() - EVENT_WINDOW_MS, Date.now()),
+      ])
+      return {
+        settings: settings.status === 'fulfilled' ? settings.value.filter((v) => v.supported).map(toFeature) : [],
+        settingsError: settings.status === 'rejected' ? message(settings.reason) : undefined,
+        events: events.status === 'fulfilled' ? { count: events.value.length } : { error: message(events.reason) },
+      }
+    } catch (e) {
+      throw new RequestError(`Could not read camera features: ${message(e)}`, {})
+    }
+  }
+
+  setting = async ({ account, did, model, key, value }: { account: Account; did: string; model: string; key: string; value: boolean | number }) => {
+    try {
+      const spec = await fetchSpec(String(model))
+      const setting = spec && settingsFromSpec(spec).find((s) => s.key === key)
+      if (!setting) throw new Error(`unknown setting ${key}`)
+      await writeSetting(await this.client(account), account.region || 'cn', String(did), setting, value)
+      return { ok: true }
+    } catch (e) {
+      throw new RequestError(`Could not change the setting: ${message(e)}`, {})
+    }
+  }
+
+  /** The plugin's push activity log, newest first. */
+  pushLog = async () => ({ entries: readPushLog(this.homebridgeStoragePath ?? '').reverse() })
+
   /** Cameras of a saved account; also returns a refreshed passToken if Xiaomi issued one. */
   cameras = async ({ userId, passToken, region }: { userId: string; passToken: string; region?: string }) => {
     try {
-      const cloud = await XiaomiCloud.fromToken(String(userId), String(passToken))
+      const cloud = await this.client({ userId, passToken })
       const devices = await cloud.getDevices(region || 'cn')
       return {
         cameras: devices.filter((d) => isCameraModel(d.model)).map(toCamera),
