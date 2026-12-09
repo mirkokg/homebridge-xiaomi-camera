@@ -14,7 +14,7 @@
   "dependencies": {
     "@homebridge/camera-utils": "^3.0.0",
     "@homebridge/plugin-ui-utils": "^2.3.0",
-    "werift": "^0.26.0",
+    "werift": "^0.29.3",
     "xiaomi-client-api": "0.1.0"
   },
   "devDependencies": {
