@@ -18,7 +18,7 @@
     "xiaomi-client-api": "0.1.0"
   },
   "devDependencies": {
-    "homebridge": "^2.4.0"
+    "homebridge": "^2.5.1"
   },
   "engines": {
     "node": "^22.19.0 || ^24 || ^26",
